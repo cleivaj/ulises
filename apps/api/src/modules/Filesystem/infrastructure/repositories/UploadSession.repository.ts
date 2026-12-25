@@ -48,6 +48,13 @@ export class UploadSessionRepository implements IUploadSessionRepository {
     return found ? this.toDomain(found) : null;
   }
 
+  async deleteExpiredPending(before: Date): Promise<number> {
+    const result = await prisma.uploadSession.deleteMany({
+      where: { status: "PENDING", expiresAt: { lt: before } },
+    });
+    return result.count;
+  }
+
   private toDomain(data: PrismaUploadSession): UploadSession {
     return new UploadSession(
       data.id,

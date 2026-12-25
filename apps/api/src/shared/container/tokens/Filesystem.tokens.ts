@@ -9,6 +9,7 @@ export const FILESYSTEM_TOKENS = {
   IZipService: Symbol.for("IZipService"),
   IThumbnailNotifier: Symbol.for("IThumbnailNotifier"),
   ThumbnailService: Symbol.for("ThumbnailService"),
+  MaintenanceService: Symbol.for("MaintenanceService"),
   ListFolderUseCase: Symbol.for("ListFolderUseCase"),
   ListTrashUseCase: Symbol.for("ListTrashUseCase"),
   SearchFilesUseCase: Symbol.for("SearchFilesUseCase"),

@@ -7,6 +7,7 @@ import { prisma } from "./lib/prisma";
 import { container } from "tsyringe";
 import { TOKENS } from "./shared/container/tokens";
 import type { IThumbnailWorker } from "./modules/Filesystem/domain/services/IThumbnail.service";
+import type { IMaintenanceWorker } from "./modules/Filesystem/domain/services/IMaintenance.service";
 
 validateEnv();
 
@@ -21,17 +22,26 @@ const thumbnailWorker: IThumbnailWorker | null =
     : container.resolve<IThumbnailWorker>(TOKENS.ThumbnailService);
 thumbnailWorker?.start();
 
+// Limpeza periódica (retenção de auditoria + sessões de upload expiradas).
+const maintenanceWorker: IMaintenanceWorker | null =
+  process.env.MAINTENANCE_ENABLED === "false"
+    ? null
+    : container.resolve<IMaintenanceWorker>(TOKENS.MaintenanceService);
+maintenanceWorker?.start();
+
 const server = app.listen(port, () => {
   logger.info("Olimpo API (Ulises) listening", {
     port,
     env: process.env.NODE_ENV ?? "development",
     thumbnailWorker: thumbnailWorker !== null,
+    maintenance: maintenanceWorker !== null,
   });
 });
 
 async function shutdown(signal: string): Promise<void> {
   logger.info("Shutting down", { signal });
   thumbnailWorker?.stop();
+  maintenanceWorker?.stop();
   server.close(() => {
     void prisma.$disconnect().finally(() => process.exit(0));
   });

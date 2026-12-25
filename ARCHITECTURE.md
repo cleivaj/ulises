@@ -329,9 +329,12 @@ retention policy.
   client-side and truncated at 200k chars), falling back to download for other types.
 - `GET /files/:id/zip` and `GET /public/shares/:token/zip` stream a ZIP built with
   `archiver` from storage object streams. Paths are `<folder>/<sub>/<file>`; trashed
-  descendants are excluded. ZIP sources are opened up-front per file (Phase 1 trade-off;
-  a bounded-concurrency source queue is planned). `IStorageService` gained
-  `createPreviewUrl` and `getObjectStream`.
+  descendants are excluded. `buildFolderZip` walks metadata only and registers each file
+  as an empty `PassThrough` with a lazy `open()` factory; `ZipService` pumps sources
+  sequentially (one open storage stream at a time, with backpressure) and aborts by
+  destroying the archive, current stream and pending placeholders when the client
+  disconnects. `IStorageService` gained `createPreviewUrl`, `getObjectStream`,
+  `getObjectBytes` and `putObject`.
 - Web downloads of authenticated binaries go through `downloadFromApi`, which reuses the
   refresh/retry logic and triggers a blob download using the server's filename.
 
@@ -345,8 +348,10 @@ the database itself (no extra infrastructure):
    deduplicated blobs still in `NONE`, and calls `IThumbnailNotifier.notify()`.
 2. `ThumbnailService` (infrastructure) implements `IThumbnailWorker`/`IThumbnailNotifier`;
    `index.ts` calls `start()` at boot and `stop()` on shutdown (disabled with
-   `THUMBNAIL_WORKER_ENABLED=false`). `notify()` immediately runs the loop; a 3s interval
-   polls for pending work and recovers `PROCESSING` rows older than 5 minutes.
+   `THUMBNAIL_WORKER_ENABLED=false`). The dedicated entrypoint `src/worker.ts`
+   (`npm run dev:worker`, `npm run start:worker -w @ulises/api` → `dist/worker.js`) starts
+   the same worker without an HTTP server. `notify()` immediately runs the loop; a 3s
+   interval polls for pending work and recovers `PROCESSING` rows older than 5 minutes.
 3. Jobs are claimed atomically: `claimThumbnailJobs()` selects `PENDING` (or stale
    `PROCESSING`) blobs and flips each with a conditional `updateMany` on
    `(id, thumbnailStatus, thumbnailUpdatedAt)`; only rows actually updated are processed,
@@ -366,6 +371,27 @@ the database itself (no extra infrastructure):
 
 Thumbnails live on `Blob`, so content dedupe and versions reuse or regenerate them
 naturally. Video/PDF transcoding is out of scope for this milestone.
+
+### Dedicated worker, maintenance & hardening
+
+- **Worker entrypoint**: `apps/api/src/worker.ts` validates env, sets up the container and
+  starts `ThumbnailService` + `MaintenanceService`, with graceful SIGINT/SIGTERM shutdown.
+  API flags `THUMBNAIL_WORKER_ENABLED=false` and `MAINTENANCE_ENABLED=false` let you move
+  the background work out of API instances in production. Timers are deliberately not
+  `unref`'d so the worker process stays alive.
+- **Maintenance** (`MaintenanceService`, token `MaintenanceService`) runs on startup and
+  every 6 hours: deletes `ShareAccessLog` rows older than `AUDIT_RETENTION_DAYS` (default
+  90; `0` disables), and deletes `PENDING` `UploadSession` rows expired more than
+  `UPLOAD_SESSION_RETENTION_DAYS` ago (default 7; `0` disables). Deletes are idempotent
+  and can run on several instances. Orphaned S3 multipart uploads still rely on the bucket
+  lifecycle rule.
+- **CORS allowlist**: when `CORS_ORIGINS` is set (comma-separated), the API only accepts
+  those browser origins; when unset, it reflects the request origin (dev + Capacitor
+  defaults). `parseCorsOrigins` is unit tested.
+- **Production build**: `npm run build -w @ulises/api` runs `prisma generate && tsc` and
+  then `scripts/copy-generated.mjs` to copy the Prisma-generated JS/runtime into
+  `dist/generated`, since `tsc` does not emit those `.js` files. `node dist/index.js` and
+  `node dist/worker.js` both run without ts-node.
 
 ### Search
 
@@ -441,13 +467,14 @@ Capacitor origins (`capacitor://localhost`, `https://localhost`).
 
 ## Testing
 
-- **API (Jest, 12 suites / 71 tests)**: domain/application tests (path handling, file tree
+- **API (Jest, 16 suites / 85 tests)**: domain/application tests (path handling, file tree
   rules, cycle/collision guards, trash restore rules, search use case, folder ZIP helper,
-  multipart part-count/part-validation helpers, thumbnail helpers + real `sharp` render
-  tests), RBAC policy, ShareLink entity (expiry, revocation, download flags/limits) +
-  share access token isolation, rate limiter, Prisma tenant-extension tests, error
-  envelope/middleware tests, and Supertest HTTP smoke tests. No database required for
-  `npm test`.
+  ZipService bounded concurrency/cancellation, multipart part-count/part-validation
+  helpers, thumbnail helpers + real `sharp` render tests), RBAC policy, ShareLink entity
+  (expiry, revocation, download flags/limits) + share access token isolation, rate
+  limiter, retention utilities, MaintenanceService purge logic, CORS allowlist parsing,
+  Prisma tenant-extension tests, error envelope/middleware tests, and Supertest HTTP
+  smoke tests. No database required for `npm test`.
 - **Shared (`node --test`)**: constants/contract sanity.
 - The full Phase 0 and Phase 1 flows were additionally verified end-to-end against the
   Docker stack (Postgres + MinIO) with scripted smoke tests and the real browser UI.
@@ -459,23 +486,23 @@ Capacitor origins (`capacitor://localhost`, `https://localhost`).
   works within the browser session (including after transient failures) but a full page
   reload loses the local `File` handle. Abandoned multipart uploads need a bucket lifecycle
   rule to be aborted automatically.
-- ZIP streams open one storage stream per file up-front; large folders should move to a
-  bounded queue and/or multipart zip later.
+- ZIP downloads are streamed with bounded concurrency (one storage stream open at a time)
+  and work for large folders, but the ZIP itself is not resumable and the API still
+  proxies its bytes (a presigned server-side archive would need extra storage/worker).
 - Previews are browser-native (image/video/audio/PDF/text); text preview fetches the
   presigned object directly, so bucket CORS must allow `GET`. Only raster images get
   server-side thumbnails (≤ 32 MiB source, 400px WebP); video/PDF thumbnails and
-  transcoding remain open. Thumbnails are generated by an in-process worker using a
-  DB-backed queue — fine for current scale, but a dedicated worker/queue (or Rust service)
-  is the next step for heavy media workloads. There is no `worker.ts` entrypoint yet:
-  disabling the worker in the API disables it entirely unless another API instance runs
-  with it enabled.
+  transcoding remain open. Thumbnails are generated by a DB-backed worker (in-process by
+  default, or as the dedicated `worker.ts` process); the queue lives in Postgres, which
+  suits current scale — heavy media workloads would move to a real queue (Redis/BullMQ)
+  or a separate service (e.g., Rust) behind the same interfaces.
 - Search is a case-insensitive `contains` query over active names; full-text/content
   search still needs trigram indexes or an external index.
 - Invitations return a link; transactional email delivery belongs to Phase 3.
 - Rate limiting is in-process (single instance); upload endpoints are covered, but
   multi-instance deployments need a shared store (Redis).
-- Share audit logs have no retention/size policy yet; a periodic purge or archival job is
-  a Phase 2 follow-up. Only share events are audited (no general workspace activity feed
-  yet).
+- Share audit logs are purged by `MaintenanceService` after `AUDIT_RETENTION_DAYS`
+  (default 90 days) and only cover share events (no general workspace activity feed yet;
+  the purge is delete-only, no archival).
 - The refresh flow stores tokens in `localStorage`; for higher-security deployments move
   refresh tokens to `HttpOnly` cookies once the API and web share an origin.

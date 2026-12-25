@@ -1,9 +1,22 @@
-import cors from "cors";
+import cors, { CorsOptions } from "cors";
 
-// origin: true de propósito — a web vai por FRONT_URL, mas o wrapper Capacitor
-// (Android/iOS) usa origens próprias (capacitor://localhost, http://localhost).
+/**
+ * CORS_ORIGINS (opcional): lista separada por vírgulas de origens permitidas
+ * (ex.: "https://app.example.com,capacitor://localhost,https://localhost").
+ * Sem a variável, reflete qualquer origem (dev/local e apps Capacitor).
+ */
+export function parseCorsOrigins(value: string | undefined): string[] | null {
+  const origins = (value ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  return origins.length > 0 ? origins : null;
+}
+
+const allowedOrigins = parseCorsOrigins(process.env.CORS_ORIGINS);
+
 export const corsMiddleware = cors({
-  origin: true,
+  origin: allowedOrigins ?? true,
   methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"],
   allowedHeaders: [
     "Content-Type",

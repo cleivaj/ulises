@@ -95,7 +95,11 @@ Open http://localhost:3000, create an account and start uploading. The API healt
 | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | S3 credentials / R2 API token |
 | `STORAGE_FORCE_PATH_STYLE` | `true` for MinIO, `false` for R2 |
 | `FRONT_URL` | Public web origin used to build invite and share links (e.g. `http://localhost:3000` or `https://app.example.com`). CORS reflects the request origin. |
-| `THUMBNAIL_WORKER_ENABLED` | Optional (`true` by default). Set to `false` to disable the in-process thumbnail worker on an API instance. The DB claim is atomic, so multiple API instances can run the worker safely. |
+| `THUMBNAIL_WORKER_ENABLED` | Optional (`true` by default). Set to `false` to disable the in-process thumbnail worker on an API instance (e.g., when running the dedicated worker process). Claims are atomic, so multiple instances can run the worker safely. |
+| `MAINTENANCE_ENABLED` | Optional (`true` by default). Enables the periodic cleanup job inside the API process (audit retention + expired pending upload sessions). |
+| `AUDIT_RETENTION_DAYS` | Optional (`90` by default). Share access audit events older than this are purged; `0` disables the purge. |
+| `UPLOAD_SESSION_RETENTION_DAYS` | Optional (`7` by default). `PENDING` upload sessions expired more than this many days ago are deleted; `0` disables the cleanup. |
+| `CORS_ORIGINS` | Optional. Comma-separated allowlist of browser origins (e.g., `https://app.example.com,capacitor://localhost,https://localhost`). When unset, CORS reflects the request origin (dev/local default). |
 
 ### `apps/web/.env.local`
 
@@ -171,11 +175,12 @@ never blocked by image processing.
 - State lives on `Blob`: `thumbnailStatus` (`NONE → PENDING → PROCESSING → READY | FAILED`),
   `thumbnailKey`, dimensions, attempts and last error. Existing image blobs were backfilled
   to `PENDING` by the migration.
-- The worker runs in-process with the API (`THUMBNAIL_WORKER_ENABLED`, default on). On
-  completion the use case marks the blob `PENDING` and wakes the worker; a 3-second poll
-  picks up pending jobs and reclaims `PROCESSING` jobs stuck for more than 5 minutes (e.g.,
-  after a crash). Claims use a conditional `updateMany`, so multiple API instances never
-  process the same blob twice.
+- The worker runs in-process with the API by default (`THUMBNAIL_WORKER_ENABLED`), or in
+  a dedicated process via `npm run dev:worker` / `npm run start:worker -w @ulises/api`
+  (`apps/api/src/worker.ts`). On completion the use case marks the blob `PENDING` and wakes
+  the worker; a 3-second poll picks up pending jobs and reclaims `PROCESSING` jobs stuck
+  for more than 5 minutes (e.g., after a crash). Claims use a conditional `updateMany`, so
+  several API/worker instances can run safely without processing the same blob twice.
 - Processing downloads the source (up to 32 MiB), applies EXIF rotation, fits it inside a
   400×400 box without upscaling, encodes WebP (quality 80) with `sharp`, uploads it to
   `workspaces/<workspaceId>/thumbnails/<blobId>.webp` and stores dimensions on the blob.
@@ -187,6 +192,35 @@ never blocked by image processing.
 - The web explorer shows the thumbnail in the file row (`FileThumbnail` component), polls
   briefly while `PENDING`/`PROCESSING`, and falls back to the file-type icon for non-images,
   failures or expired URLs. `.env.example` documents `THUMBNAIL_WORKER_ENABLED`.
+
+### Worker process & maintenance
+
+`npm run dev:worker` (or `npm run start:worker -w @ulises/api` against the compiled `dist/`)
+starts a worker-only process with no HTTP server. It runs the thumbnail worker and the
+periodic maintenance job. In production you can set `THUMBNAIL_WORKER_ENABLED=false` and
+`MAINTENANCE_ENABLED=false` on API instances and run one or more workers separately; both
+use atomic claims/idempotent deletes, so multiple instances are safe.
+
+Maintenance runs immediately on start and every 6 hours:
+
+- deletes `ShareAccessLog` rows older than `AUDIT_RETENTION_DAYS` (default 90; `0` = keep
+  forever);
+- deletes `PENDING` `UploadSession` rows whose expiry is older than
+  `UPLOAD_SESSION_RETENTION_DAYS` (default 7; `0` = disabled). Orphaned S3 multipart
+  uploads still require a bucket lifecycle rule.
+
+`npm run build -w @ulises/api` runs `prisma generate && tsc` and copies the generated
+Prisma client into `dist/generated` (`scripts/copy-generated.mjs`), so `node dist/index.js`
+and `node dist/worker.js` work without ts-node.
+
+### Streaming ZIPs
+
+Folder downloads (`/files/:id/zip` and public share ZIPs) are streamed by `ZipService`
+with a bounded producer: the folder is walked using metadata only, each file is registered
+as an empty `PassThrough`, and a sequential pump opens **one storage object stream at a
+time**, piping it with backpressure before opening the next. Cancelling the response
+destroys the archive, the current storage stream and the pending placeholders; nothing is
+written to API disk. Memory stays bounded even for large folders.
 
 ## API overview (all routes under `/api/v1`)
 
@@ -272,7 +306,8 @@ endpoints (presign/parts/complete/abort) to 600 requests / 15 min; responses inc
 | --- | --- |
 | `npm run dev` | Runs API (nodemon + ts-node) and web (Next dev) concurrently |
 | `npm run dev:api` / `npm run dev:web` | Each side individually |
-| `npm run build` | Builds `@ulises/shared`, API (`prisma generate && tsc`) and web (`out/`) |
+| `npm run dev:worker` | Runs the API thumbnail/maintenance worker as a standalone process (nodemon) |
+| `npm run build` | Builds `@ulises/shared`, API (`prisma generate && tsc` + copies Prisma client to `dist/generated`) and web (`out/`) |
 | `npm run build:shared` | Compiles `packages/shared` to `dist/` (needed before API/web dev) |
 | `npm test` | API unit tests (Jest) + shared tests (`node --test`) |
 | `npm run typecheck` / `npm run lint` | TypeScript checks for API and web |
@@ -311,23 +346,26 @@ npm run typecheck                 # tsc --noEmit for API and web
 npm run build                     # full production build (shared + API + static web)
 ```
 
-Jest (12 suites, 71 tests) covers domain utilities, RBAC policy, share-link entity
+Jest (16 suites, 85 tests) covers domain utilities, RBAC policy, share-link entity
 (expiry, revocation, download flags/limits) and share access tokens, rate limiting,
 multipart upload validation helpers, thumbnail helpers + real `sharp` render tests
-(resize/aspect ratio/no-upscale/corrupt input), folder ZIP helpers, search use case,
-tenant scoping logic, error envelope and HTTP smoke routes without a database. The full
-flows were also verified end-to-end against the local Docker stack with scripted HTTP
-tests and the real browser UI: Phase 0 (register → workspace → folders → presign → PUT to
-MinIO → complete → download → versions → trash/restore/permanent delete → refresh
-rotation) and Phase 1 (invite → accept → RBAC → workspace settings → preview → search
-filters/sorting → folder ZIP → public file/folder shares with password, expiry,
-revocation and subtree isolation → share view-only mode, download limits and audit events
-→ PWA install/offline shell → S3 multipart uploads: out-of-order parts, missing-part
-rejection and retry, new version, dedupe, abort, cross-tenant isolation, browser
-pause/resume and retry after a simulated storage outage → async thumbnails: 400×200 and
-320×400 WebP output, no upscaling, corrupt image → FAILED after bounded retries, dedupe
-reuse, new version, trash/restore, non-images stay NONE, browser row thumbnail after
-upload).
+(resize/aspect ratio/no-upscale/corrupt input), folder ZIP helpers, ZipService bounded
+concurrency + cancellation (real archiver), retention utils, MaintenanceService purge
+logic, CORS allowlist parsing, search use case, tenant scoping logic, error envelope and
+HTTP smoke routes without a database. The full flows were also verified end-to-end
+against the local Docker stack with scripted HTTP tests and the real browser UI: Phase 0
+(register → workspace → folders → presign → PUT to MinIO → complete → download → versions
+→ trash/restore/permanent delete → refresh rotation) and Phase 1 (invite → accept → RBAC
+→ workspace settings → preview → search filters/sorting → folder ZIP (including a ~5 MiB
+nested folder checked with `unzip`/SHA-256) → public file/folder shares with password,
+expiry, revocation and subtree isolation → share view-only mode, download limits and
+audit events → PWA install/offline shell → S3 multipart uploads: out-of-order parts,
+missing-part rejection and retry, new version, dedupe, abort, cross-tenant isolation,
+browser pause/resume and retry after a simulated storage outage → async thumbnails:
+400×200 and 320×400 WebP output, no upscaling, corrupt image → FAILED after bounded
+retries, dedupe reuse, new version, trash/restore, non-images stay NONE, browser row
+thumbnail after upload → standalone `dist/worker.js` run deleting seeded old audit/upload
+rows and exiting gracefully on SIGTERM).
 
 ## Design decisions at a glance
 
@@ -347,8 +385,12 @@ upload).
 - **Share links are bearer capabilities with hashed tokens**: the raw token is shown once;
   public endpoints resolve it to a `ShareLink` row, and password-protected shares exchange
   the password for a short-lived signed share-access token (separate JWT audience).
-- **Streaming ZIPs**: folder downloads are assembled on the fly with `archiver` from
-  storage streams — nothing is staged on API disk.
+- **Streaming ZIPs**: folder downloads are assembled on the fly with `archiver`; a
+  sequential pump opens one storage object stream at a time with backpressure — nothing
+  is staged on API disk.
+- **Worker & maintenance**: a small DB-backed worker handles thumbnails + retention
+  cleanup; it can run inside the API (default) or as a separate process (`worker.ts`) with
+  atomic job claims and idempotent deletes.
 - **PWA without a framework**: a small hand-written service worker caches the app shell
   and hashed static assets (network-first for navigations, never caching query-string URLs
   or cross-origin API/storage traffic).

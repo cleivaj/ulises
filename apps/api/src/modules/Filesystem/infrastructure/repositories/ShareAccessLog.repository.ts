@@ -32,6 +32,13 @@ export class ShareAccessLogRepository implements IShareAccessLogRepository {
     return rows.map((row) => this.toDomain(row));
   }
 
+  async deleteOlderThan(cutoff: Date): Promise<number> {
+    const result = await prisma.shareAccessLog.deleteMany({
+      where: { createdAt: { lt: cutoff } },
+    });
+    return result.count;
+  }
+
   private toDomain(data: PrismaShareAccessLog): ShareAccessLog {
     return new ShareAccessLog(
       data.id,

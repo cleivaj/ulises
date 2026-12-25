@@ -9,6 +9,7 @@ import { ShareAccessLogRepository } from "../../../modules/Filesystem/infrastruc
 import { S3StorageService } from "../../../modules/Filesystem/infrastructure/services/S3Storage.service";
 import { ZipService } from "../../../modules/Filesystem/infrastructure/services/Zip.service";
 import { ThumbnailService } from "../../../modules/Filesystem/infrastructure/services/Thumbnail.service";
+import { MaintenanceService } from "../../../modules/Filesystem/infrastructure/services/Maintenance.service";
 import { ListFolderUseCase } from "../../../modules/Filesystem/application/useCases/ListFolder.useCase";
 import { ListTrashUseCase } from "../../../modules/Filesystem/application/useCases/ListTrash.useCase";
 import { SearchFilesUseCase } from "../../../modules/Filesystem/application/useCases/SearchFiles.useCase";
@@ -66,6 +67,7 @@ export function setupFilesystemContainer(): void {
   container.registerSingleton(FILESYSTEM_TOKENS.IStorageService, S3StorageService);
   container.registerSingleton(FILESYSTEM_TOKENS.IZipService, ZipService);
   container.registerSingleton(FILESYSTEM_TOKENS.ThumbnailService, ThumbnailService);
+  container.registerSingleton(FILESYSTEM_TOKENS.MaintenanceService, MaintenanceService);
   container.register(FILESYSTEM_TOKENS.IThumbnailNotifier, {
     useFactory: (c) => c.resolve(FILESYSTEM_TOKENS.ThumbnailService),
   });

@@ -11,6 +11,7 @@
     "build:shared": "npm run build -w @ulises/shared",
     "dev:api": "npm run dev -w @ulises/api",
     "dev:web": "npm run dev -w @ulises/web",
+    "dev:worker": "npm run dev:worker -w @ulises/api",
     "dev": "npm run build:shared && concurrently -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
     "build": "npm run build:shared && npm run build -w @ulises/api && npm run build -w @ulises/web",
     "lint": "npm run lint -w @ulises/api && npm run lint -w @ulises/web",

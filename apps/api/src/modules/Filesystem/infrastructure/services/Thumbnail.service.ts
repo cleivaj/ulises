@@ -47,8 +47,8 @@ export class ThumbnailService implements IThumbnailWorker {
 
   start(): void {
     if (this.timer) return;
+    // Sem unref: num processo worker dedicado este timer mantém o processo vivo.
     this.timer = setInterval(() => this.notify(), POLL_INTERVAL_MS);
-    this.timer.unref?.();
     this.notify();
   }
 

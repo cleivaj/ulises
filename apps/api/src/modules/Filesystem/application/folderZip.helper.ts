@@ -20,6 +20,9 @@ export interface FolderZipResult {
 /**
  * Percorre a subárvore ativa de uma pasta e constrói um ZIP em streaming
  * com os caminhos relativos à pasta (`Pasta/Sub/ficheiro.txt`).
+ *
+ * A travessia só lê metadados (FileEntry/Blob); os streams dos objetos são
+ * abertos de forma preguiçosa e sequencial pelo ZipService (1 em cada vez).
  */
 export async function buildFolderZip(
   deps: FolderZipDeps,
@@ -43,8 +46,11 @@ export async function buildFolderZip(
       if (!child.blobId) continue;
       const blob = await deps.blobRepository.findById(child.blobId);
       if (!blob) continue;
-      const stream = await deps.storage.getObjectStream(blob.storageKey);
-      sources.push({ path, stream });
+      const storageKey = blob.storageKey;
+      sources.push({
+        path,
+        open: () => deps.storage.getObjectStream(storageKey),
+      });
     }
   };
 

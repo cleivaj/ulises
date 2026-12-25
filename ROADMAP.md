@@ -72,13 +72,23 @@ Shipped in the first Phase 1 milestone:
       Remaining: part-level parallelism, cross-reload resume (File System Access API /
       desktop), bucket lifecycle rule for orphaned multipart uploads (documented).
 
+- [x] **Worker & hardening** — dedicated `worker.ts` entrypoint (`dev:worker` /
+      `start:worker`) running thumbnails + maintenance without HTTP; API flags
+      `THUMBNAIL_WORKER_ENABLED=false` / `MAINTENANCE_ENABLED=false`; `MaintenanceService`
+      purges `ShareAccessLog` older than `AUDIT_RETENTION_DAYS` (default 90) and expired
+      `PENDING` upload sessions older than `UPLOAD_SESSION_RETENTION_DAYS` (default 7) on
+      start and every 6h (idempotent, multi-instance safe; verified against seeded old
+      rows); ZIP streaming bounded to one storage stream open at a time with cancellation
+      (unit tested + 5 MiB nested ZIP end-to-end); optional `CORS_ORIGINS` allowlist;
+      production build copies the Prisma-generated client into `dist/` so
+      `node dist/index.js` / `dist/worker.js` work without ts-node.
+
 Still open in Phase 1:
 
-- [ ] **Media transcoding / video thumbnails** and extraction of a dedicated worker
-      entrypoint (the thumbnail worker currently shares the API process; queue state is
-      already persisted in Postgres)
-- [ ] **Remaining hardening**: Redis rate-limit store, zip stream concurrency cap,
-      audit-log retention/purge policy, broader security review
+- [ ] **Media transcoding / video & PDF thumbnails** (queues/interfaces already ready for
+      a heavier worker)
+- [ ] **Remaining hardening**: Redis-backed rate limiting for multi-instance deployments,
+      broader security review
 
 ## Phase 2 — Sync & desktop
 
