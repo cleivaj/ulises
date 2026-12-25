@@ -29,7 +29,14 @@ Shipped in the first Phase 1 milestone:
 - [x] **Public share links** — file/folder, expiry or never, optional bcrypt password,
       copy-once link with hashed token, access count, revocation, trashed-entry hiding,
       subtree-scoped browsing/downloads, public `/share/` viewer (download, folder
-      navigation, ZIP). Remaining: per-link audit trail and download limits.
+      navigation, ZIP).
+- [x] **Share-link hardening** — view-only folder links (`allowDownload: false`),
+      per-link download limits (`maxDownloads`, atomic counter; ZIP counts as one),
+      `410 SHARE_DOWNLOAD_LIMIT_REACHED` / `403 SHARE_DOWNLOAD_DISABLED`, public viewer
+      shows remaining downloads and blocks the UI when exhausted, audit trail
+      (`ShareAccessLog`: UNLOCK, UNLOCK_FAILED, VIEW, DOWNLOAD, ZIP with IP/user-agent),
+      owner-only `GET /files/:id/shares/:shareId/events` and an Activity panel in the
+      share modal. Verified via smoke tests and browser E2E.
 - [x] **Members & invitations** — invite links by email (hashed single-use token, 7-day
       expiry, revoke), OWNER/ADMIN/MEMBER enforcement via shared policy, last-OWNER guard,
       workspace rename and quota (OWNER only), members/settings UI, `/invite/` acceptance
@@ -63,10 +70,8 @@ Still open in Phase 1:
 
 - [ ] **Server-side thumbnails** and media transcoding (worker + queue — first real async
       workload)
-- [ ] **Share-link hardening**: per-link download limits, audit trail, optional allow-download
-      toggle
-- [ ] **Remaining hardening**: Redis rate-limit store, zip stream concurrency cap, broader
-      security review
+- [ ] **Remaining hardening**: Redis rate-limit store, zip stream concurrency cap,
+      audit-log retention/purge policy, broader security review
 
 ## Phase 2 — Sync & desktop
 

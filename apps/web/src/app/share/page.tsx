@@ -162,6 +162,35 @@ export default function SharePage() {
     };
   }, [phase, accessToken, token, parentId, meta?.requiresPassword]);
 
+  const allowDownload = content
+    ? content.allowDownload
+    : meta
+      ? meta.allowDownload
+      : true;
+  const downloadsRemaining = content
+    ? content.downloadsRemaining
+    : meta
+      ? meta.downloadsRemaining
+      : null;
+  const downloadsBlocked = !allowDownload || downloadsRemaining === 0;
+
+  const applyRemaining = (remaining: number | null) => {
+    setMeta((prev) => (prev ? { ...prev, downloadsRemaining: remaining } : prev));
+    setContent((prev) => (prev ? { ...prev, downloadsRemaining: remaining } : prev));
+  };
+
+  const applyAllowDownload = (value: boolean) => {
+    setMeta((prev) => (prev ? { ...prev, allowDownload: value } : prev));
+    setContent((prev) => (prev ? { ...prev, allowDownload: value } : prev));
+  };
+
+  const applyDownloadError = (err: unknown) => {
+    if (err instanceof ApiError) {
+      if (err.errorCode === "SHARE_DOWNLOAD_LIMIT_REACHED") applyRemaining(0);
+      if (err.errorCode === "SHARE_DOWNLOAD_DISABLED") applyAllowDownload(false);
+    }
+  };
+
   const submitPassword = async (event: FormEvent) => {
     event.preventDefault();
     if (!token) return;
@@ -201,7 +230,11 @@ export default function SharePage() {
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
+      if (downloadsRemaining !== null) {
+        applyRemaining(Math.max(0, downloadsRemaining - 1));
+      }
     } catch (err) {
+      applyDownloadError(err);
       setContentError(getErrorMessage(err));
     } finally {
       setDownloadingId(null);
@@ -232,7 +265,11 @@ export default function SharePage() {
       const fileName =
         parseContentDispositionFilename(res.headers.get("content-disposition")) ?? "share.zip";
       triggerBlobDownload(blob, fileName);
+      if (downloadsRemaining !== null) {
+        applyRemaining(Math.max(0, downloadsRemaining - 1));
+      }
     } catch (err) {
+      applyDownloadError(err);
       setContentError(getErrorMessage(err));
     } finally {
       setZipLoading(false);
@@ -394,29 +431,34 @@ export default function SharePage() {
                         {content.mimeType ? ` · ${content.mimeType}` : ""}
                       </p>
                     </div>
-                    {content.downloadUrl ? (
-                      <a
-                        href={content.downloadUrl}
-                        download={content.name}
-                        rel="noopener"
-                        className={`${btnPrimary} mt-2 px-6 py-2.5`}
-                      >
-                        <Download className="h-4 w-4" /> Download file
-                      </a>
+                    {downloadsBlocked ? (
+                      <div className="mt-2 max-w-md rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                        {!allowDownload
+                          ? "Downloads are disabled for this link. Ask the owner for a new link with downloads enabled."
+                          : "This link reached its download limit."}
+                      </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => void downloadEntry()}
-                        disabled={downloadingId !== null}
-                        className={`${btnPrimary} mt-2 px-6 py-2.5`}
-                      >
-                        {downloadingId !== null ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Download className="h-4 w-4" />
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void downloadEntry()}
+                          disabled={downloadingId !== null}
+                          className={`${btnPrimary} mt-2 px-6 py-2.5`}
+                        >
+                          {downloadingId !== null ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Download className="h-4 w-4" />
+                          )}
+                          Download file
+                        </button>
+                        {downloadsRemaining !== null && (
+                          <p className="text-xs font-medium text-slate-500">
+                            {downloadsRemaining}{" "}
+                            {downloadsRemaining === 1 ? "download" : "downloads"} remaining
+                          </p>
                         )}
-                        Download file
-                      </button>
+                      </>
                     )}
                     <p className="mt-1 text-xs text-slate-400">{expiryLabel}</p>
                   </div>
@@ -434,29 +476,50 @@ export default function SharePage() {
                         </h1>
                         <p className="mt-1 text-xs text-slate-500">
                           {content.entries?.length ?? 0}{" "}
-                          {content.entries?.length === 1 ? "item" : "items"} · {expiryLabel.toLowerCase()}
+                          {content.entries?.length === 1 ? "item" : "items"} ·{" "}
+                          {!allowDownload
+                            ? "view only"
+                            : downloadsRemaining === null
+                              ? "unlimited downloads"
+                              : `${downloadsRemaining} ${
+                                  downloadsRemaining === 1 ? "download" : "downloads"
+                                } remaining`}{" "}
+                          · {expiryLabel.toLowerCase()}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void downloadZip(
-                            content.breadcrumbs && content.breadcrumbs.length > 1
-                              ? content.currentFolderId ?? undefined
-                              : undefined,
-                          )
-                        }
-                        disabled={zipLoading}
-                        className={btnSecondary}
-                      >
-                        {zipLoading ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Download className="h-4 w-4" />
-                        )}
-                        Download ZIP
-                      </button>
+                      {!downloadsBlocked && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void downloadZip(
+                              content.breadcrumbs && content.breadcrumbs.length > 1
+                                ? content.currentFolderId ?? undefined
+                                : undefined,
+                            )
+                          }
+                          disabled={zipLoading}
+                          className={btnSecondary}
+                        >
+                          {zipLoading ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Download className="h-4 w-4" />
+                          )}
+                          Download ZIP
+                        </button>
+                      )}
                     </div>
+
+                    {downloadsBlocked && (
+                      <div
+                        role="status"
+                        className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800"
+                      >
+                        {!allowDownload
+                          ? "This link is view only: downloads and ZIP archives are disabled."
+                          : "This link reached its download limit. You can still browse the folder."}
+                      </div>
+                    )}
 
                     <nav
                       aria-label="Breadcrumb"
@@ -506,10 +569,16 @@ export default function SharePage() {
                               >
                                 <button
                                   type="button"
+                                  disabled={!isFolder && downloadsBlocked}
                                   onClick={() =>
                                     isFolder ? openFolder(entry.id) : void downloadEntry(entry.id)
                                   }
-                                  className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                                  title={
+                                    !isFolder && downloadsBlocked
+                                      ? "Downloads are disabled for this link"
+                                      : undefined
+                                  }
+                                  className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default disabled:opacity-70"
                                 >
                                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100/80">
                                     <FileTypeIcon item={entry} size={18} />
@@ -523,7 +592,7 @@ export default function SharePage() {
                                     </span>
                                   </span>
                                 </button>
-                                {isFolder ? (
+                                {!downloadsBlocked && isFolder && (
                                   <button
                                     type="button"
                                     onClick={() => void downloadZip(entry.id)}
@@ -538,7 +607,8 @@ export default function SharePage() {
                                       <Download className="h-4 w-4" />
                                     )}
                                   </button>
-                                ) : (
+                                )}
+                                {!downloadsBlocked && !isFolder && (
                                   <button
                                     type="button"
                                     onClick={() => void downloadEntry(entry.id)}

@@ -137,6 +137,12 @@ ShareLink (capability for public read access to a FileEntry)
   entryId → FileEntry (cascade), tokenHash unique (SHA-256 of raw token)
   passwordHash nullable (bcrypt), expiresAt nullable (null = never)
   revokedAt nullable, accessCount, lastAccessedAt, createdBy, createdAt
+  allowDownload (default true), maxDownloads nullable, downloadCount (default 0)
+
+ShareAccessLog (audit trail per share)
+  shareId → ShareLink (cascade), workspaceId, action
+  (UNLOCK | UNLOCK_FAILED | VIEW | DOWNLOAD | ZIP)
+  entryId nullable, ipAddress nullable, userAgent nullable, createdAt
 
 WorkspaceInvitation
   workspaceId, email (lowercased), role, tokenHash unique
@@ -292,6 +298,27 @@ The public web page `/share/?t=<token>` implements the unlock form and a read-on
 (file download, folder navigation, ZIP download). Raw tokens and access tokens are kept
 out of the service-worker cache (query-string navigations are never cached).
 
+**Download controls.** `ShareLink.allowDownload` (default true) makes a folder link
+view-only when false: content listing still works, but `download` and `zip` return
+`403 SHARE_DOWNLOAD_DISABLED`. File shares must allow downloads (400 otherwise).
+`maxDownloads` (nullable = unlimited) caps the total number of downloads; each file
+download or folder ZIP atomically consumes one via `updateMany({ where: { id,
+downloadCount: { lt: maxDownloads } }, data: { downloadCount: { increment: 1 } } })` so
+concurrent requests cannot exceed the cap; when exhausted the API returns
+`410 SHARE_DOWNLOAD_LIMIT_REACHED`. File-share content no longer embeds a presigned
+`downloadUrl` — the viewer always calls `/download`, guaranteeing counting and audit for
+every file. Public meta/content expose `allowDownload` and `downloadsRemaining`
+(`null` = unlimited).
+
+**Audit trail.** Unlock attempts (including missing/wrong passwords as
+`UNLOCK_FAILED`), content views, file downloads and ZIP downloads are written
+best-effort to `ShareAccessLog` with IP and user agent. Workspace members read them via
+`GET /files/:id/shares/:shareId/events?limit=` (newest first, max 200; scoped to the
+tenant context and matching entry), and the share modal renders them in an expandable
+Activity panel. Events survive link revocation (the share row still exists) and are
+deleted only when the share/entry is permanently removed. The log currently has no
+retention policy.
+
 ### Previews & folder ZIP
 
 - `GET /files/:id/preview` returns a presigned `GET` URL with `inline` disposition; the web
@@ -379,12 +406,12 @@ Capacitor origins (`capacitor://localhost`, `https://localhost`).
 
 ## Testing
 
-- **API (Jest, 11 suites / 64 tests)**: domain/application tests (path handling, file tree
+- **API (Jest, 11 suites / 65 tests)**: domain/application tests (path handling, file tree
   rules, cycle/collision guards, trash restore rules, search use case, folder ZIP helper,
-  multipart part-count/part-validation helpers), RBAC policy, ShareLink entity + share
-  access token isolation, rate limiter, Prisma tenant-extension tests, error
-  envelope/middleware tests, and Supertest HTTP smoke tests. No database required for
-  `npm test`.
+  multipart part-count/part-validation helpers), RBAC policy, ShareLink entity (expiry,
+  revocation, download flags/limits) + share access token isolation, rate limiter, Prisma
+  tenant-extension tests, error envelope/middleware tests, and Supertest HTTP smoke tests.
+  No database required for `npm test`.
 - **Shared (`node --test`)**: constants/contract sanity.
 - The full Phase 0 and Phase 1 flows were additionally verified end-to-end against the
   Docker stack (Postgres + MinIO) with scripted smoke tests and the real browser UI.
@@ -403,7 +430,10 @@ Capacitor origins (`capacitor://localhost`, `https://localhost`).
 - Search is a case-insensitive `contains` query over active names; full-text/content
   search still needs trigram indexes or an external index.
 - Invitations return a link; transactional email delivery belongs to Phase 3.
-- Rate limiting is in-process (single instance) and not yet applied to upload endpoints.
-- Audit logging beyond share access counts is not implemented.
+- Rate limiting is in-process (single instance); upload endpoints are covered, but
+  multi-instance deployments need a shared store (Redis).
+- Share audit logs have no retention/size policy yet; a periodic purge or archival job is
+  a Phase 2 follow-up. Only share events are audited (no general workspace activity feed
+  yet).
 - The refresh flow stores tokens in `localStorage`; for higher-security deployments move
   refresh tokens to `HttpOnly` cookies once the API and web share an origin.

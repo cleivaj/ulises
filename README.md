@@ -13,7 +13,8 @@ Phase 0 delivered the vertical slice (accounts, workspaces, virtual file tree, p
 uploads/downloads, versions, trash/restore, web UI + Capacitor shell). **Phase 1 adds
 collaboration, sharing and large-file uploads**: workspace members, roles and invitations,
 workspace settings/quota, public share links (expiry, optional password, file or folder
-browsing, ZIP of shared folders), inline previews (image, video, audio, PDF, text),
+browsing, view-only links, download limits, access activity log, ZIP of shared folders),
+inline previews (image, video, audio, PDF, text),
 streaming ZIP of folders, richer search (type filter, sort, pagination), S3 **multipart
 uploads** with pause/resume/retry/cancel for files above 8 MiB, upload rate limiting and
 an installable PWA with an offline app shell. See [ARCHITECTURE.md](./ARCHITECTURE.md)
@@ -202,19 +203,32 @@ Responses use the envelope `{ message, payload }` on success and
 | `GET` | `/files/:id/preview` | Bearer + workspace | Presigned **inline** URL for previews (image/video/audio/PDF/text) |
 | `GET` | `/files/:id/zip` | Bearer + workspace | Streams a ZIP of an active folder subtree (`Folder/…` paths) |
 | `GET` | `/files/:id/versions` | Bearer + workspace | Version history with blob metadata |
-| `POST` | `/files/:id/shares` | Bearer + workspace | Creates a public share link (`{ expiresInHours?: number \| null, password?: string }`; default 7 days); token/url returned once |
-| `GET` | `/files/:id/shares` | Bearer + workspace | Lists share links for an item (no tokens) with access counts |
+| `POST` | `/files/:id/shares` | Bearer + workspace | Creates a public share link (`{ expiresInHours?: number \| null, password?: string, allowDownload?: boolean, maxDownloads?: number \| null }`; default 7 days, downloads allowed and unlimited; file links must allow downloads); token/url returned once |
+| `GET` | `/files/:id/shares` | Bearer + workspace | Lists share links for an item (no tokens) with access/download counters |
+| `GET` | `/files/:id/shares/:shareId/events?limit=` | Bearer + workspace | Audit trail for a link (newest first, max 200): `UNLOCK`, `UNLOCK_FAILED`, `VIEW`, `DOWNLOAD`, `ZIP` with time, entry, IP and user agent |
 | `DELETE` | `/files/:id/shares/:shareId` | Bearer + workspace | Revokes a share link |
 | `GET` | `/public/shares/:token` | — | Public metadata: name, kind, size, expiry, whether a password is required |
 | `POST` | `/public/shares/:token/unlock` | — | Verifies the optional password and returns a short-lived `accessToken` |
-| `GET` | `/public/shares/:token/content?parentId=` | `X-Share-Token` | File: presigned download URL. Folder: listing + breadcrumbs of the current folder |
-| `GET` | `/public/shares/:token/download?entryId=` | `X-Share-Token` | Presigned download URL for a file inside the shared folder |
-| `GET` | `/public/shares/:token/zip?entryId=` | `X-Share-Token` | Streams a ZIP of the shared folder (or a subfolder) |
+| `GET` | `/public/shares/:token/content?parentId=` | `X-Share-Token` | File: metadata + download availability. Folder: listing + breadcrumbs of the current folder. Includes `allowDownload` and `downloadsRemaining` |
+| `GET` | `/public/shares/:token/download?entryId=` | `X-Share-Token` | Presigned download URL for a file (or a file inside the shared folder); consumes one download |
+| `GET` | `/public/shares/:token/zip?entryId=` | `X-Share-Token` | Streams a ZIP of the shared folder (or a subfolder); consumes one download |
 
 Invitation tokens and share-link tokens are stored only as SHA-256 hashes. Public share
 access is scoped to the shared subtree: folder listings and downloads reject any entry
 outside the shared folder, and shares of trashed entries or expired/revoked links return
-`404 SHARE_NOT_FOUND`. Auth endpoints are rate-limited per IP (60 requests / 15 min for
+`404 SHARE_NOT_FOUND`.
+
+**Share controls & audit trail:** folder links can be created **view-only**
+(`allowDownload: false`; visitors can browse but downloads/ZIP return
+`403 SHARE_DOWNLOAD_DISABLED`). Any link can set a **download limit** (`maxDownloads`);
+each file download or ZIP archive consumes one download via an atomic conditional
+increment, and further downloads return `410 SHARE_DOWNLOAD_LIMIT_REACHED` (the public
+viewer updates the remaining count and disables the buttons). File-share content never
+returns a presigned URL directly, so every file download is counted and logged. Public
+events (`UNLOCK`, `UNLOCK_FAILED`, `VIEW`, `DOWNLOAD`, `ZIP`) are recorded in
+`ShareAccessLog` with IP/user agent and exposed only to workspace members via
+`GET /files/:id/shares/:shareId/events`; the share modal shows an **Activity** panel per
+link. Auth endpoints are rate-limited per IP (60 requests / 15 min for
 register+login, 120 for refresh), share unlock to 20 attempts / 15 min and upload
 endpoints (presign/parts/complete/abort) to 600 requests / 15 min; responses include
 `RateLimit-*` headers and `429 RATE_LIMITED` with `Retry-After`.
@@ -268,15 +282,16 @@ npm run typecheck                 # tsc --noEmit for API and web
 npm run build                     # full production build (shared + API + static web)
 ```
 
-Jest (11 suites, 64 tests) covers domain utilities, RBAC policy, share-link entity and
-share access tokens, rate limiting, multipart upload validation helpers, folder ZIP
-helpers, search use case, tenant scoping logic, error envelope and HTTP smoke routes
-without a database. The full flows were also verified end-to-end against the local Docker
-stack with scripted HTTP tests and the real browser UI: Phase 0 (register → workspace →
-folders → presign → PUT to MinIO → complete → download → versions → trash/restore/
-permanent delete → refresh rotation) and Phase 1 (invite → accept → RBAC → workspace
-settings → preview → search filters/sorting → folder ZIP → public file/folder shares with
-password, expiry, revocation and subtree isolation → PWA install/offline shell → S3
+Jest (11 suites, 65 tests) covers domain utilities, RBAC policy, share-link entity
+(expiry, revocation, download flags/limits) and share access tokens, rate limiting,
+multipart upload validation helpers, folder ZIP helpers, search use case, tenant scoping
+logic, error envelope and HTTP smoke routes without a database. The full flows were also
+verified end-to-end against the local Docker stack with scripted HTTP tests and the real
+browser UI: Phase 0 (register → workspace → folders → presign → PUT to MinIO → complete →
+download → versions → trash/restore/permanent delete → refresh rotation) and Phase 1
+(invite → accept → RBAC → workspace settings → preview → search filters/sorting → folder
+ZIP → public file/folder shares with password, expiry, revocation and subtree isolation →
+share view-only mode, download limits and audit events → PWA install/offline shell → S3
 multipart uploads: out-of-order parts, missing-part rejection and retry, new version,
 dedupe, abort, cross-tenant isolation, browser pause/resume and retry after a simulated
 storage outage).

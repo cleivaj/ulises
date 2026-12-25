@@ -1,8 +1,23 @@
 "use client";
 
-import { Check, Clock, Copy, Link2, Loader2, Lock, Trash2 } from "lucide-react";
+import {
+  Activity,
+  Check,
+  Clock,
+  Copy,
+  Download,
+  Link2,
+  Loader2,
+  Lock,
+  Trash2,
+} from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { FileEntryDTO, ShareLinkDTO } from "@ulises/shared";
+import type {
+  FileEntryDTO,
+  ShareAccessAction,
+  ShareAccessEventDTO,
+  ShareLinkDTO,
+} from "@ulises/shared";
 import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import {
@@ -21,6 +36,14 @@ const EXPIRY_OPTIONS: Array<{ label: string; hours: number | null }> = [
   { label: "Never expires", hours: null },
 ];
 
+const ACTION_LABELS: Record<ShareAccessAction, { label: string; className: string }> = {
+  UNLOCK: { label: "Unlocked", className: "bg-emerald-50 text-emerald-700" },
+  UNLOCK_FAILED: { label: "Failed unlock", className: "bg-rose-50 text-rose-700" },
+  VIEW: { label: "Viewed", className: "bg-slate-100 text-slate-600" },
+  DOWNLOAD: { label: "Downloaded", className: "bg-indigo-50 text-indigo-700" },
+  ZIP: { label: "ZIP download", className: "bg-indigo-50 text-indigo-700" },
+};
+
 function publicShareUrl(token: string): string {
   return `${window.location.origin}/share/?t=${encodeURIComponent(token)}`;
 }
@@ -29,6 +52,19 @@ function shareStatus(share: ShareLinkDTO): "active" | "revoked" | "expired" {
   if (share.revokedAt) return "revoked";
   if (share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now()) return "expired";
   return "active";
+}
+
+function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat(undefined, {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(date);
 }
 
 export function ShareModal({
@@ -44,11 +80,21 @@ export function ShareModal({
 
   const [expiry, setExpiry] = useState("168");
   const [password, setPassword] = useState("");
+  const [allowDownload, setAllowDownload] = useState(true);
+  const [maxDownloads, setMaxDownloads] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ url: string; expiresAt: string | null } | null>(null);
   const [copied, setCopied] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+
+  const [eventsShareId, setEventsShareId] = useState<string | null>(null);
+  const [events, setEvents] = useState<ShareAccessEventDTO[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+
+  const isFile = item?.kind === "FILE";
+  const effectiveAllowDownload = isFile ? true : allowDownload;
 
   const loadShares = useCallback(async (entryId: string) => {
     const data = await apiFetch<ShareLinkDTO[]>(`/files/${entryId}/shares`);
@@ -58,7 +104,13 @@ export function ShareModal({
   useEffect(() => {
     if (!item) {
       setShares([]);
-      setErrorReset();
+      setListError(null);
+      setCreateError(null);
+      setCreated(null);
+      setCopied(false);
+      setEventsShareId(null);
+      setEvents([]);
+      setEventsError(null);
       return;
     }
     let cancelled = false;
@@ -68,7 +120,12 @@ export function ShareModal({
     setCopied(false);
     setPassword("");
     setExpiry("168");
+    setAllowDownload(true);
+    setMaxDownloads("");
     setCreateError(null);
+    setEventsShareId(null);
+    setEvents([]);
+    setEventsError(null);
     loadShares(item.id)
       .catch((err) => {
         if (!cancelled) setListError(getErrorMessage(err));
@@ -81,19 +138,24 @@ export function ShareModal({
     };
   }, [item, loadShares]);
 
-  function setErrorReset() {
-    setListError(null);
-    setCreateError(null);
-    setCreated(null);
-    setCopied(false);
-  }
-
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
     if (!item) return;
-    setCreating(true);
     setCreateError(null);
     setCopied(false);
+
+    const trimmedLimit = maxDownloads.trim();
+    let limit: number | null = null;
+    if (effectiveAllowDownload && trimmedLimit) {
+      const parsed = Number(trimmedLimit);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1_000_000) {
+        setCreateError("Download limit must be a whole number between 1 and 1 000 000.");
+        return;
+      }
+      limit = parsed;
+    }
+
+    setCreating(true);
     try {
       const hours = expiry === "never" ? null : Number(expiry);
       const payload = await apiFetch<ShareLinkDTO>(`/files/${item.id}/shares`, {
@@ -101,11 +163,14 @@ export function ShareModal({
         body: {
           expiresInHours: hours,
           ...(password ? { password } : {}),
+          allowDownload: effectiveAllowDownload,
+          maxDownloads: limit,
         },
       });
       if (!payload.token) throw new Error("The server did not return a share token");
       setCreated({ url: publicShareUrl(payload.token), expiresAt: payload.expiresAt });
       setPassword("");
+      setMaxDownloads("");
       await loadShares(item.id);
     } catch (err) {
       setCreateError(getErrorMessage(err));
@@ -130,11 +195,39 @@ export function ShareModal({
     setListError(null);
     try {
       await apiFetch(`/files/${item.id}/shares/${share.id}`, { method: "DELETE" });
+      if (eventsShareId === share.id) {
+        setEventsShareId(null);
+        setEvents([]);
+      }
       await loadShares(item.id);
     } catch (err) {
       setListError(getErrorMessage(err));
     } finally {
       setRevokingId(null);
+    }
+  };
+
+  const toggleEvents = async (share: ShareLinkDTO) => {
+    if (!item) return;
+    if (eventsShareId === share.id) {
+      setEventsShareId(null);
+      setEvents([]);
+      setEventsError(null);
+      return;
+    }
+    setEventsShareId(share.id);
+    setEvents([]);
+    setEventsError(null);
+    setEventsLoading(true);
+    try {
+      const data = await apiFetch<ShareAccessEventDTO[]>(
+        `/files/${item.id}/shares/${share.id}/events?limit=25`,
+      );
+      setEvents(data);
+    } catch (err) {
+      setEventsError(getErrorMessage(err));
+    } finally {
+      setEventsLoading(false);
     }
   };
 
@@ -152,8 +245,9 @@ export function ShareModal({
             Create a public link
           </div>
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
-            Anyone with the link can {item?.kind === "FOLDER" ? "browse and download files in this folder" : "download this file"}
-            {password ? " after entering the password" : ""}. {item?.kind === "FOLDER" ? "Subfolders keep their structure." : ""}
+            Anyone with the link can {isFile ? "download this file" : "browse this folder"}
+            {password ? " after entering the password" : ""}.
+            {!isFile && !allowDownload ? " Downloads are disabled, so visitors can only browse." : ""}
           </p>
 
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -191,6 +285,59 @@ export function ShareModal({
                 maxLength={128}
                 className={inputClass}
               />
+            </div>
+          </div>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label
+              htmlFor="share-allow-download"
+              className={`flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 ${
+                isFile ? "opacity-70" : "cursor-pointer"
+              }`}
+            >
+              <input
+                id="share-allow-download"
+                type="checkbox"
+                checked={effectiveAllowDownload}
+                onChange={(event) => {
+                  setAllowDownload(event.target.checked);
+                  if (!event.target.checked) setMaxDownloads("");
+                }}
+                disabled={creating || isFile}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-indigo-600"
+              />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1 text-sm font-medium text-slate-700">
+                  <Download className="h-3.5 w-3.5 text-slate-400" /> Allow downloads
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-snug text-slate-400">
+                  {isFile
+                    ? "File links are always downloadable."
+                    : "Uncheck for a view-only folder link (no downloads or ZIP)."}
+                </span>
+              </span>
+            </label>
+
+            <div>
+              <label htmlFor="share-max-downloads" className={labelClass}>
+                Download limit{" "}
+                <span className="font-normal text-slate-400">(optional)</span>
+              </label>
+              <input
+                id="share-max-downloads"
+                type="number"
+                min={1}
+                step={1}
+                inputMode="numeric"
+                placeholder="Unlimited"
+                value={maxDownloads}
+                onChange={(event) => setMaxDownloads(event.target.value)}
+                disabled={creating || !effectiveAllowDownload}
+                className={inputClass}
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                A ZIP download counts as one download.
+              </p>
             </div>
           </div>
 
@@ -260,52 +407,130 @@ export function ShareModal({
             <ul className="mt-2 space-y-2">
               {shares.map((share) => {
                 const status = shareStatus(share);
+                const eventsOpen = eventsShareId === share.id;
                 return (
                   <li
                     key={share.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5"
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5"
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
-                            status === "active"
-                              ? "bg-emerald-50 text-emerald-700"
-                              : "bg-slate-100 text-slate-500"
-                          }`}
-                        >
-                          {status === "active" ? "Active" : status === "revoked" ? "Revoked" : "Expired"}
-                        </span>
-                        {share.protected && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
-                            <Lock className="h-3 w-3" /> Password
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+                              status === "active"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-slate-100 text-slate-500"
+                            }`}
+                          >
+                            {status === "active" ? "Active" : status === "revoked" ? "Revoked" : "Expired"}
                           </span>
-                        )}
-                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                          <Clock className="h-3 w-3" />
-                          {share.expiresAt ? `Expires ${formatDate(share.expiresAt)}` : "Never expires"}
-                        </span>
+                          {share.protected && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                              <Lock className="h-3 w-3" /> Password
+                            </span>
+                          )}
+                          {!share.allowDownload && (
+                            <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700">
+                              View only
+                            </span>
+                          )}
+                          {share.allowDownload && share.maxDownloads !== null && (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
+                                share.downloadCount >= share.maxDownloads
+                                  ? "bg-rose-50 text-rose-700"
+                                  : "bg-sky-50 text-sky-700"
+                              }`}
+                            >
+                              {share.downloadCount} / {share.maxDownloads} downloads
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                            <Clock className="h-3 w-3" />
+                            {share.expiresAt ? `Expires ${formatDate(share.expiresAt)}` : "Never expires"}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Created {formatDate(share.createdAt)} · {share.accessCount}{" "}
+                          {share.accessCount === 1 ? "access" : "accesses"}
+                          {share.allowDownload && share.maxDownloads === null
+                            ? ` · ${share.downloadCount} ${share.downloadCount === 1 ? "download" : "downloads"}`
+                            : ""}
+                          {share.lastAccessedAt ? ` · last ${formatDate(share.lastAccessedAt)}` : ""}
+                        </p>
                       </div>
-                      <p className="mt-1 text-[11px] text-slate-400">
-                        Created {formatDate(share.createdAt)} · {share.accessCount}{" "}
-                        {share.accessCount === 1 ? "access" : "accesses"}
-                        {share.lastAccessedAt ? ` · last ${formatDate(share.lastAccessedAt)}` : ""}
-                      </p>
-                    </div>
-                    {status === "active" && (
-                      <button
-                        type="button"
-                        onClick={() => void revoke(share)}
-                        disabled={revokingId === share.id}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
-                      >
-                        {revokingId === share.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3.5 w-3.5" />
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void toggleEvents(share)}
+                          aria-expanded={eventsOpen}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+                        >
+                          <Activity className="h-3.5 w-3.5" />
+                          Activity
+                        </button>
+                        {status === "active" && (
+                          <button
+                            type="button"
+                            onClick={() => void revoke(share)}
+                            disabled={revokingId === share.id}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            {revokingId === share.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                            Revoke
+                          </button>
                         )}
-                        Revoke
-                      </button>
+                      </div>
+                    </div>
+
+                    {eventsOpen && (
+                      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                        {eventsLoading ? (
+                          <div className="flex items-center gap-2 py-2 text-xs text-slate-400">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading activity…
+                          </div>
+                        ) : eventsError ? (
+                          <p className="py-1 text-xs text-rose-600">{eventsError}</p>
+                        ) : events.length === 0 ? (
+                          <p className="py-1 text-xs text-slate-400">No activity recorded yet.</p>
+                        ) : (
+                          <ul className="max-h-56 space-y-1.5 overflow-y-auto">
+                            {events.map((event) => {
+                              const meta = ACTION_LABELS[event.action] ?? {
+                                label: event.action,
+                                className: "bg-slate-100 text-slate-600",
+                              };
+                              return (
+                                <li
+                                  key={event.id}
+                                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-white px-2.5 py-1.5 text-[11px]"
+                                >
+                                  <span className={`rounded-md px-1.5 py-0.5 font-medium ${meta.className}`}>
+                                    {meta.label}
+                                  </span>
+                                  <span className="text-slate-500">{formatDateTime(event.createdAt)}</span>
+                                  {event.ipAddress && (
+                                    <span className="font-mono text-slate-400">{event.ipAddress}</span>
+                                  )}
+                                  {event.userAgent && (
+                                    <span
+                                      className="max-w-[14rem] truncate text-slate-400"
+                                      title={event.userAgent}
+                                    >
+                                      {event.userAgent}
+                                    </span>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
                     )}
                   </li>
                 );
