@@ -19,6 +19,7 @@ import {
   Cloud,
   CloudUpload,
   Download,
+  Eye,
   FolderInput,
   FolderOpen,
   FolderPlus,
@@ -33,8 +34,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   Trash2,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -42,17 +45,25 @@ import {
   type BreadcrumbDTO,
   type DownloadUrlDTO,
   type FileEntryDTO,
+  type FileKind,
   type FolderListingDTO,
   type PresignUploadResponseDTO,
+  type SearchResultsDTO,
+  type SearchSort,
+  type SortOrder,
   type StorageUsageDTO,
 } from "@ulises/shared";
 import { useAuth } from "./AuthProvider";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { FolderPicker } from "./FolderPicker";
+import { MembersModal } from "./MembersModal";
+import { PreviewModal } from "./PreviewModal";
 import { PromptModal } from "./PromptModal";
+import { ShareModal } from "./ShareModal";
 import { VersionsModal } from "./VersionsModal";
 import {
   apiFetch,
+  downloadFromApi,
   getErrorMessage,
   putToPresignedUrl,
   sha256OfFile,
@@ -79,6 +90,8 @@ const sideNavBase =
   "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition";
 const sideNavActive = "bg-white/10 text-white shadow-inner";
 const sideNavIdle = "text-slate-400 hover:bg-white/5 hover:text-slate-100";
+const filterSelectClass =
+  "rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-600 shadow-sm outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100";
 
 export function Explorer() {
   const router = useRouter();
@@ -102,6 +115,10 @@ export function Explorer() {
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<FileEntryDTO[]>([]);
+  const [searchTotal, setSearchTotal] = useState(0);
+  const [searchKind, setSearchKind] = useState<"" | FileKind>("");
+  const [searchSort, setSearchSort] = useState<SearchSort>("updatedAt");
+  const [searchOrder, setSearchOrder] = useState<SortOrder>("desc");
   const [loading, setLoading] = useState(true);
   const [usage, setUsage] = useState<StorageUsageDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +135,9 @@ export function Explorer() {
   const [renameError, setRenameError] = useState<string | null>(null);
   const [moveTarget, setMoveTarget] = useState<FileEntryDTO | null>(null);
   const [versionsTarget, setVersionsTarget] = useState<FileEntryDTO | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<FileEntryDTO | null>(null);
+  const [shareTarget, setShareTarget] = useState<FileEntryDTO | null>(null);
+  const [membersOpen, setMembersOpen] = useState(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
   const [wsBusy, setWsBusy] = useState(false);
   const [wsError, setWsError] = useState<string | null>(null);
@@ -130,6 +150,8 @@ export function Explorer() {
   const canUpload = view === "files" && !isSearchMode;
   const contextRef = useRef({ view, folderId, searchQuery });
   contextRef.current = { view, folderId, searchQuery };
+  const filtersRef = useRef({ kind: searchKind, sort: searchSort, order: searchOrder });
+  filtersRef.current = { kind: searchKind, sort: searchSort, order: searchOrder };
 
   // ---------- data loading ----------
 
@@ -174,40 +196,54 @@ export function Explorer() {
     }
   }, []);
 
-  const runSearch = useCallback(async (query: string) => {
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await apiFetch<FileEntryDTO[]>(
-        `/files/search?q=${encodeURIComponent(trimmed)}`,
-      );
-      setSearchResults(data);
-      setSearchQuery(trimmed);
-      setSearchInput(trimmed);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const executeSearch = useCallback(
+    async (
+      query: string,
+      filters?: { kind?: "" | FileKind; sort?: SearchSort; order?: SortOrder },
+    ) => {
+      const trimmed = query.trim();
+      if (!trimmed) return;
+      const active = { ...filtersRef.current, ...filters };
+      const params = new URLSearchParams({
+        q: trimmed,
+        sort: active.sort,
+        order: active.order,
+        limit: "100",
+      });
+      if (active.kind) params.set("kind", active.kind);
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await apiFetch<SearchResultsDTO>(`/files/search?${params.toString()}`);
+        setSearchResults(data.items);
+        setSearchTotal(data.total);
+        setSearchQuery(trimmed);
+        setSearchInput(trimmed);
+      } catch (err) {
+        setError(getErrorMessage(err));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
 
   const exitSearch = useCallback(() => {
     setSearchQuery(null);
     setSearchInput("");
     setSearchResults([]);
+    setSearchTotal(0);
     if (contextRef.current.view === "trash") void loadTrash();
     else void loadFolder(contextRef.current.folderId);
   }, [loadFolder, loadTrash]);
 
   const refreshAfterMutation = useCallback(async () => {
     const ctx = contextRef.current;
-    if (ctx.searchQuery !== null) await runSearch(ctx.searchQuery);
+    if (ctx.searchQuery !== null) await executeSearch(ctx.searchQuery);
     else if (ctx.view === "trash") await loadTrash();
     else await loadFolder(ctx.folderId);
     await loadUsage();
-  }, [loadFolder, loadTrash, loadUsage, runSearch]);
+  }, [loadFolder, loadTrash, loadUsage, executeSearch]);
 
   // Recarrega tudo quando o workspace ativo muda.
   useEffect(() => {
@@ -217,6 +253,12 @@ export function Explorer() {
     setSearchQuery(null);
     setSearchInput("");
     setSearchResults([]);
+    setSearchTotal(0);
+    setSearchKind("");
+    setSearchSort("updatedAt");
+    setSearchOrder("desc");
+    setPreviewTarget(null);
+    setShareTarget(null);
     setItems([]);
     setTrashItems([]);
     setBreadcrumbs([{ id: null, name: "My files" }]);
@@ -245,6 +287,7 @@ export function Explorer() {
     setSearchQuery(null);
     setSearchInput("");
     setSearchResults([]);
+    setSearchTotal(0);
     setMobileNavOpen(false);
     setView("files");
     void loadFolder(id);
@@ -254,6 +297,7 @@ export function Explorer() {
     setSearchQuery(null);
     setSearchInput("");
     setSearchResults([]);
+    setSearchTotal(0);
     setMobileNavOpen(false);
     void loadTrash();
     void loadUsage();
@@ -266,7 +310,19 @@ export function Explorer() {
       if (isSearchMode) exitSearch();
       return;
     }
-    void runSearch(query);
+    void executeSearch(query);
+  };
+
+  const changeSearchFilters = (next: {
+    kind?: "" | FileKind;
+    sort?: SearchSort;
+    order?: SortOrder;
+  }) => {
+    const merged = { ...filtersRef.current, ...next };
+    if (next.kind !== undefined) setSearchKind(next.kind);
+    if (next.sort !== undefined) setSearchSort(next.sort);
+    if (next.order !== undefined) setSearchOrder(next.order);
+    if (isSearchMode && searchQuery) void executeSearch(searchQuery, merged);
   };
 
   // ---------- mutations ----------
@@ -372,6 +428,16 @@ export function Explorer() {
       setError(null);
       const data = await apiFetch<DownloadUrlDTO>(`/files/${item.id}/download`);
       window.open(data.url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  const downloadZip = async (item: FileEntryDTO) => {
+    if (item.kind !== "FOLDER") return;
+    try {
+      setError(null);
+      await downloadFromApi(`/files/${item.id}/zip`, `${item.name}.zip`);
     } catch (err) {
       setError(getErrorMessage(err));
     }
@@ -564,7 +630,11 @@ export function Explorer() {
       ? "Trash"
       : breadcrumbs[breadcrumbs.length - 1]?.name ?? "My files";
   const subtitle = isSearchMode
-    ? `${searchResults.length} ${searchResults.length === 1 ? "match" : "matches"} for “${searchQuery}”`
+    ? `${searchTotal} ${searchTotal === 1 ? "match" : "matches"} for “${searchQuery}”${
+        searchTotal > searchResults.length
+          ? ` · showing the first ${searchResults.length}`
+          : ""
+      }`
     : view === "trash"
       ? `${trashItems.length} ${trashItems.length === 1 ? "item" : "items"} · restore or delete permanently`
       : `${items.length} ${items.length === 1 ? "item" : "items"}`;
@@ -615,9 +685,19 @@ export function Explorer() {
           actionButton("Open folder", <FolderOpen className="h-4 w-4" />, () => openFolder(item.id)),
         );
       }
+      buttons.push(
+        actionButton("Share", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
+        actionButton(
+          "Download as ZIP",
+          <Download className="h-4 w-4" />,
+          () => void downloadZip(item),
+        ),
+      );
     } else {
       buttons.push(
+        actionButton("Preview", <Eye className="h-4 w-4" />, () => setPreviewTarget(item)),
         actionButton("Download", <Download className="h-4 w-4" />, () => void downloadEntry(item)),
+        actionButton("Share", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
         actionButton(
           "New version",
           <Upload className="h-4 w-4" />,
@@ -662,13 +742,13 @@ export function Explorer() {
     const onActivate = () => {
       if (isTrashView) return;
       if (isFolder) openFolder(item.id);
-      else void downloadEntry(item);
+      else setPreviewTarget(item);
     };
 
     return (
       <div
         key={item.id}
-        className="group flex items-center gap-3 px-4 py-3 transition hover:bg-slate-50/80"
+        className="group flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 transition hover:bg-slate-50/80"
       >
         <button
           type="button"
@@ -694,7 +774,9 @@ export function Explorer() {
           <p className="text-[11px] text-slate-400">{metaSecondary}</p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">{renderActions(item)}</div>
+        <div className="flex w-full shrink-0 items-center justify-end gap-0.5 sm:w-auto">
+          {renderActions(item)}
+        </div>
       </div>
     );
   };
@@ -831,6 +913,16 @@ export function Explorer() {
           }`}
         >
           <Trash2 className="h-4.5 w-4.5" /> Trash
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMembersOpen(true);
+            setMobileNavOpen(false);
+          }}
+          className={`${sideNavBase} ${sideNavIdle}`}
+        >
+          <Users className="h-4.5 w-4.5" /> Members
         </button>
       </nav>
 
@@ -1064,6 +1156,46 @@ export function Explorer() {
                 </button>
               </form>
 
+              {isSearchMode && (
+                <>
+                  <select
+                    aria-label="Filter by type"
+                    value={searchKind}
+                    onChange={(event) =>
+                      changeSearchFilters({ kind: event.target.value as "" | FileKind })
+                    }
+                    className={filterSelectClass}
+                  >
+                    <option value="">All types</option>
+                    <option value="FILE">Files</option>
+                    <option value="FOLDER">Folders</option>
+                  </select>
+                  <select
+                    aria-label="Sort by"
+                    value={searchSort}
+                    onChange={(event) =>
+                      changeSearchFilters({ sort: event.target.value as SearchSort })
+                    }
+                    className={filterSelectClass}
+                  >
+                    <option value="updatedAt">Last modified</option>
+                    <option value="name">Name</option>
+                    <option value="size">Size</option>
+                  </select>
+                  <select
+                    aria-label="Sort order"
+                    value={searchOrder}
+                    onChange={(event) =>
+                      changeSearchFilters({ order: event.target.value as SortOrder })
+                    }
+                    className={filterSelectClass}
+                  >
+                    <option value="desc">Descending</option>
+                    <option value="asc">Ascending</option>
+                  </select>
+                </>
+              )}
+
               {canUpload && (
                 <>
                   <button
@@ -1244,6 +1376,20 @@ export function Explorer() {
       />
 
       <VersionsModal file={versionsTarget} onClose={() => setVersionsTarget(null)} />
+
+      <PreviewModal
+        file={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+        onDownload={(file) => void downloadEntry(file)}
+      />
+
+      <ShareModal item={shareTarget} onClose={() => setShareTarget(null)} />
+
+      <MembersModal
+        open={membersOpen}
+        onClose={() => setMembersOpen(false)}
+        onChanged={() => void loadUsage()}
+      />
     </div>
   );
 }

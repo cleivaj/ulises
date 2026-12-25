@@ -22,21 +22,42 @@ Ulises ships in vertical slices: each phase leaves a working client against a re
 - [x] Jest test suite (40 tests), shared tests, end-to-end smoke verification, docs
 - [x] Docker Compose: Postgres 16 + MinIO (community mirror) with bucket bootstrap
 
-## Phase 1 — Everyday cloud
+## Phase 1 — Everyday cloud (in progress)
+
+Shipped in the first Phase 1 milestone:
+
+- [x] **Public share links** — file/folder, expiry or never, optional bcrypt password,
+      copy-once link with hashed token, access count, revocation, trashed-entry hiding,
+      subtree-scoped browsing/downloads, public `/share/` viewer (download, folder
+      navigation, ZIP). Remaining: per-link audit trail and download limits.
+- [x] **Members & invitations** — invite links by email (hashed single-use token, 7-day
+      expiry, revoke), OWNER/ADMIN/MEMBER enforcement via shared policy, last-OWNER guard,
+      workspace rename and quota (OWNER only), members/settings UI, `/invite/` acceptance
+      flow with `?next=` preservation. Remaining: transactional email delivery (Phase 3).
+- [x] **Image/video/audio/PDF/text previews** — presigned inline URL endpoint + preview
+      modal in the explorer. Remaining: server thumbnails/transcoding worker.
+- [x] **Folder download as streaming ZIP** — authenticated `/files/:id/zip` and public
+      shared-folder ZIP via `archiver`; explorer action + blob download.
+- [x] **Search improvements** — kind filter, sort by name/updatedAt/size, asc/desc,
+      offset pagination, `{ items, total, limit, offset }` contract and explorer controls.
+      Remaining: date/mime filters, debounce/type-ahead, Postgres trigram index.
+- [x] **PWA polish** — manifest, icons (any/maskable/apple/favicon), production service
+      worker with offline app shell and static cache; query-string/API/storage traffic
+      never cached.
+- [x] **Rate limiting** — register+login, refresh and public share unlock per IP with
+      `RateLimit-*`/`Retry-After`; unit tested. Remaining: upload endpoints, Redis store
+      for multi-instance deployments, broader input-hardening review.
+
+Still open in Phase 1:
 
 - [ ] **Multipart / resumable uploads** (S3 multipart + client chunking) and upload pause/
       retry; raise `MAX_FILE_SIZE_BYTES`
-- [ ] **Folder download** as streaming zip (server worker or client-side zip)
-- [ ] **Image/pdf preview** and thumbnail generation (Rust worker or Node worker with
-      queue — first real async workload)
-- [ ] **Public share links** (time-limited, password-optional, scoped to file/folder) with
-      a share-audit trail
-- [ ] **Members & invitations**: invite by email, roles ADMIN/MEMBER enforcement, workspace
-      settings (name, quota)
-- [ ] **Search improvements**: filters (kind, date, mime), sorting, debounce in UI,
-      Postgres trigram index for names
-- [ ] **PWA polish**: installable manifest, icons, offline shell via service worker
-- [ ] **Rate limiting** on auth/upload endpoints, input hardening pass, security headers review
+- [ ] **Server-side thumbnails** and media transcoding (worker + queue — first real async
+      workload)
+- [ ] **Share-link hardening**: per-link download limits, audit trail, optional allow-download
+      toggle
+- [ ] **Remaining hardening**: rate limits on upload/presign, security headers review,
+      zip stream concurrency cap
 
 ## Phase 2 — Sync & desktop
 

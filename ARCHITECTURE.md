@@ -12,7 +12,7 @@ between clients (Ulises), the backend platform (Olimpo) and the object-storage l
               ▼                                ▼
 ┌────────────────────────────────────────────────────────────┐
 │  apps/api — Olimpo (Express 5 + TypeScript, DDD)           │
-│  Auth · Workspace · Filesystem · PostgreSQL (Prisma 7)     │
+│  Auth · Workspace/Members/Invites · Filesystem/Shares · PG │
 └──────────────┬─────────────────────────────┬───────────────┘
                │ Prisma                      │ S3 API (presign, HeadObject, delete)
                ▼                             ▼
@@ -49,8 +49,9 @@ apps/api/src/
 ├── modules/
 │   ├── User/               account entity + repository
 │   ├── Auth/               register, login, refresh rotation, logout, me
-│   ├── Workspace/          workspaces + memberships (roles OWNER/ADMIN/MEMBER)
-│   └── Filesystem/         folders, files, blobs, versions, uploads, trash, quota
+│   ├── Workspace/          workspaces, members, roles, invitations, quota
+│   └── Filesystem/         folders, files, blobs, versions, uploads, trash,
+│                           quota, previews, ZIP, share links (auth + public)
 └── __tests__/              HTTP smoke tests with mocked wiring
 ```
 
@@ -100,7 +101,10 @@ HTTP request
    `{ userId, workspaceId, role }` in an `AsyncLocalStorage` context.
 4. A Prisma `$extends` query hook reads that context and automatically adds
    `where.workspaceId` / `data.workspaceId` for the tenant-scoped models:
-   `WorkspaceMember`, `Blob`, `FileEntry`, `UploadSession`.
+   `WorkspaceMember`, `Blob`, `FileEntry`, `UploadSession`, `ShareLink`,
+   `WorkspaceInvitation`. Public share/invitation endpoints deliberately run without
+   tenant context and re-validate the bearer token, expiry, revocation and subtree
+   membership manually.
 5. `withTransaction()` runs a unit of work in an interactive transaction and swaps the
    context into a transaction-scoped client, so every query inside the callback shares the
    transaction **and** the tenant filter.
@@ -128,6 +132,15 @@ Blob
 FileVersion
   (fileId, version) unique
   blobId, createdBy, createdAt
+
+ShareLink (capability for public read access to a FileEntry)
+  entryId → FileEntry (cascade), tokenHash unique (SHA-256 of raw token)
+  passwordHash nullable (bcrypt), expiresAt nullable (null = never)
+  revokedAt nullable, accessCount, lastAccessedAt, createdBy, createdAt
+
+WorkspaceInvitation
+  workspaceId, email (lowercased), role, tokenHash unique
+  invitedBy, expiresAt (7 days), acceptedAt/acceptedBy, revokedAt, createdAt
 ```
 
 Key rules:
@@ -151,6 +164,13 @@ Key rules:
   referenced by any `FileEntry` or `FileVersion`, first in storage then in the database.
 - **Upload sessions** expire after 15 minutes; completion verifies the object exists via
   `HeadObject` and checks its real size matches the declared size.
+- **Share links** are active while `revokedAt` is null and `expiresAt` is in the future
+  (or null). A share hides automatically when its entry is trashed and works again after
+  restore; deleting the entry cascades the shares. Access count/last access are updated on
+  successful unlock.
+- **Invitations**: only one pending invitation per email/workspace (creating a new one
+  revokes older pending ones). Acceptance requires the signed-in user's email to match and
+  is idempotent for existing members. Tokens expire after 7 days and are single-use.
 
 ## Storage flow (Ítaca)
 
@@ -188,6 +208,93 @@ When the client supplies `sha256` on completion and a blob with that hash alread
 the workspace, the API reuses the existing `Blob` row and removes the freshly uploaded
 object instead of storing a duplicate. Hashing is optional; the web client computes it via
 WebCrypto.
+
+## Sharing, collaboration & Phase 1 services
+
+### RBAC (shared policy)
+
+`packages/shared/src/policies.ts` is the single source of truth used by both API and web:
+
+- **OWNER**: manage members, assign any role (including OWNER), remove any member, rename
+  workspace, change quota. Never allowed to leave the workspace without an OWNER
+  (`409 LAST_OWNER`).
+- **ADMIN**: manage members except OWNERs (promote/demote MEMBER↔ADMIN, remove MEMBER),
+  rename workspace. Cannot touch OWNERs, grant OWNER, change quota or remove other ADMINs.
+- **MEMBER**: use the filesystem and shares; read member list; read-only workspace settings.
+
+Use cases enforce the policy and the last-owner guard inside the tenant context. The
+Workspace module adds `ListMembers`, `UpdateMemberRole`, `RemoveMember`, `InviteMember`,
+`ListInvitations`, `RevokeInvitation`, `PreviewInvitation`, `AcceptInvitation` and
+`UpdateWorkspace` use cases, the `Invitation` entity/repository and `/workspaces/:id/*`
+plus `/invitations/:token/*` routes. There is no email delivery yet (Phase 3): the invite
+link is returned once at creation and must be shared by the inviter.
+
+### Public share links
+
+`ShareLink` is a bearer capability. Create/list/revoke are workspace-authenticated routes
+under `/files/:id/shares`; public read routes live under `/api/v1/public/shares/:token` and
+never require a bearer token or workspace header:
+
+1. `GET /public/shares/:token` returns metadata only.
+2. `POST /public/shares/:token/unlock` verifies the optional bcrypt password and returns a
+   30-minute JWT `accessToken` (audience `ulises:share`, separate from user tokens).
+   Unprotected shares still unlock to keep one uniform flow.
+3. Content/download/ZIP routes require `X-Share-Token`. Each request re-resolves the share:
+   invalid/revoked/expired links or trashed entries yield `404 SHARE_NOT_FOUND`; missing or
+   mismatched access tokens yield `401 SHARE_ACCESS_DENIED`.
+4. Folder shares validate every `parentId`/`entryId` with `isSelfOrDescendant` against the
+   share root, so entries outside the shared subtree are never exposed. Folder listings
+   return breadcrumbs relative to the shared root and never expose absolute parent ids.
+
+The public web page `/share/?t=<token>` implements the unlock form and a read-only browser
+(file download, folder navigation, ZIP download). Raw tokens and access tokens are kept
+out of the service-worker cache (query-string navigations are never cached).
+
+### Previews & folder ZIP
+
+- `GET /files/:id/preview` returns a presigned `GET` URL with `inline` disposition; the web
+  preview modal renders images, video, audio, PDFs (iframe) and text-like files (fetched
+  client-side and truncated at 200k chars), falling back to download for other types.
+- `GET /files/:id/zip` and `GET /public/shares/:token/zip` stream a ZIP built with
+  `archiver` from storage object streams. Paths are `<folder>/<sub>/<file>`; trashed
+  descendants are excluded. ZIP sources are opened up-front per file (Phase 1 trade-off;
+  a bounded-concurrency source queue is planned). `IStorageService` gained
+  `createPreviewUrl` and `getObjectStream`.
+- Web downloads of authenticated binaries go through `downloadFromApi`, which reuses the
+  refresh/retry logic and triggers a blob download using the server's filename.
+
+### Search
+
+`GET /files/search` now returns `{ items, total, limit, offset }` and accepts `kind`
+(`FILE|FOLDER`), `sort` (`name|updatedAt|size`), `order` (`asc|desc`), `limit` (max 100) and
+`offset`. The explorer keeps the query while filters/sort change and re-runs the search.
+
+### Rate limiting
+
+`createRateLimiter({ windowMs, max })` is an in-memory fixed-window middleware keyed by
+`req.ip` with `RateLimit-*` headers, `Retry-After` and `429 RATE_LIMITED`. Applied to
+register+login (60/15 min), refresh (120/15 min) and public share unlock (20/15 min). It is
+single-instance only; production multi-instance deployments should back it with Redis
+behind the same middleware contract.
+
+### PWA
+
+`apps/web/public/manifest.webmanifest` plus icons (`public/icons/*`, `favicon.ico`) make
+the web app installable. `public/sw.js` precaches the static shells, serves navigations
+network-first with an offline fallback to the cached app shell, cache-first for hashed
+`/_next/static` and icon assets, and never caches API/storage or URLs with query strings.
+`ServiceWorkerRegister` registers it only in production builds. The Capacitor shell
+continues to embed the same `out/` bundle.
+
+### Web routes added in Phase 1
+
+- `/invite/?token=…` — invitation preview; redirects through `/login/?next=…` or
+  `/register/?next=…` preserving the invite URL, then accepts and switches workspace.
+- `/share/?t=…` — public share viewer (password unlock, file download, folder browser,
+  ZIP download), no session required.
+- Explorer additions: preview modal, share modal (create/copy/revoke), members & workspace
+  settings modal (members, roles, quota, invite links), folder ZIP action, search filter
+  and sort controls.
 
 ## Auth design
 
@@ -230,21 +337,28 @@ Capacitor origins (`capacitor://localhost`, `https://localhost`).
 
 ## Testing
 
-- **API (Jest, 40 tests)**: pure domain/application tests (path handling, file tree rules,
-  cycle/collision guards, trash restore rules, etc.), Prisma tenant-extension tests, error
-  envelope/middleware tests, and Supertest HTTP smoke tests with mocked use cases. No
-  database required for `npm test`.
+- **API (Jest, 10 suites / 57 tests)**: domain/application tests (path handling, file tree
+  rules, cycle/collision guards, trash restore rules, search use case, folder ZIP helper),
+  RBAC policy, ShareLink entity + share access token isolation, rate limiter, Prisma
+  tenant-extension tests, error envelope/middleware tests, and Supertest HTTP smoke tests.
+  No database required for `npm test`.
 - **Shared (`node --test`)**: constants/contract sanity.
-- The full flow was additionally verified end-to-end against the Docker stack (Postgres +
-  MinIO) with a scripted smoke test and through the real browser UI.
+- The full Phase 0 and Phase 1 flows were additionally verified end-to-end against the
+  Docker stack (Postgres + MinIO) with scripted smoke tests and the real browser UI.
 
 ## Known trade-offs / next steps
 
 - Presigned URLs are used for single-object uploads (no multipart, no resumable uploads);
-  `MAX_FILE_SIZE_BYTES` caps single files. Multipart/resumable uploads are a Phase 1 item.
+  `MAX_FILE_SIZE_BYTES` caps single files. Multipart/resumable uploads remain a Phase 1
+  follow-up.
+- ZIP streams open one storage stream per file up-front; large folders should move to a
+  bounded queue and/or multipart zip later.
+- Previews are browser-native (no server thumbnails/transcoding yet); text preview fetches
+  the presigned object directly, so bucket CORS must allow `GET`.
 - Search is a case-insensitive `contains` query over active names; full-text/content
-  search needs Postgres indexes or an external index.
+  search still needs trigram indexes or an external index.
+- Invitations return a link; transactional email delivery belongs to Phase 3.
+- Rate limiting is in-process (single instance) and not yet applied to upload endpoints.
+- Audit logging beyond share access counts is not implemented.
 - The refresh flow stores tokens in `localStorage`; for higher-security deployments move
   refresh tokens to `HttpOnly` cookies once the API and web share an origin.
-- Rate limiting and audit logging are not yet wired in.
-- Folder download (zip streaming) and public share links are not yet implemented.

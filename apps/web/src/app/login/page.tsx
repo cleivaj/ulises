@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/AuthShell";
 import { useAuth } from "@/components/AuthProvider";
 import { getErrorMessage } from "@/lib/api";
+import { readNextParam, withNext } from "@/lib/navigation";
 import { btnPrimary, inputClass, labelClass } from "@/lib/styles";
 
 export default function LoginPage() {
@@ -16,9 +17,19 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [nextPath, setNextPath] = useState("/");
+  // Capturado uma única vez no browser (nunca no prerender estático) para que
+  // dois redirects concorrentes não leiam um URL já alterado.
+  const nextPathRef = useRef("/");
 
   useEffect(() => {
-    if (ready && user) router.replace("/");
+    const target = readNextParam();
+    nextPathRef.current = target;
+    setNextPath(target);
+  }, []);
+
+  useEffect(() => {
+    if (ready && user) router.replace(nextPathRef.current);
   }, [ready, user, router]);
 
   const submit = async (event: FormEvent) => {
@@ -27,7 +38,7 @@ export default function LoginPage() {
     setError(null);
     try {
       await login(email.trim(), password);
-      router.replace("/");
+      router.replace(nextPathRef.current);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -86,7 +97,7 @@ export default function LoginPage() {
 
       <p className="mt-6 text-center text-sm text-slate-500">
         New to Ulises?{" "}
-        <Link href="/register/" className="font-medium text-indigo-600 hover:text-indigo-500">
+        <Link href={withNext("/register/", nextPath)} className="font-medium text-indigo-600 hover:text-indigo-500">
           Create an account
         </Link>
       </p>

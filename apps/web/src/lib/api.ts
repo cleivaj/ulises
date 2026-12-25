@@ -5,6 +5,7 @@ import {
   getWorkspaceId,
   setSession,
 } from "./session";
+import { parseContentDispositionFilename, triggerBlobDownload } from "./download";
 
 export const API_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api/v1"
@@ -86,6 +87,60 @@ async function refreshSession(): Promise<boolean> {
   return refreshInFlight;
 }
 
+function buildHeaders(options: {
+  auth: boolean;
+  workspace: boolean;
+  json: boolean;
+  extra?: Record<string, string>;
+}): Record<string, string> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (options.json) headers["Content-Type"] = "application/json";
+  if (options.auth) {
+    const session = getSession();
+    if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+  }
+  if (options.workspace) {
+    const workspaceId = getWorkspaceId();
+    if (workspaceId) headers["X-Workspace-Id"] = workspaceId;
+  }
+  return { ...headers, ...options.extra };
+}
+
+async function fetchWithRefresh(
+  path: string,
+  init: { method: string; headers: () => Record<string, string>; body?: BodyInit; auth: boolean },
+  signal?: AbortSignal,
+): Promise<Response> {
+  // Reconstrói headers em cada tentativa para usar o token renovado após refresh.
+  const doRequest = () =>
+    fetch(`${API_URL}${path}`, {
+      method: init.method,
+      headers: init.headers(),
+      body: init.body,
+      signal,
+    });
+
+  let res = await doRequest();
+  if (res.status === 401 && init.auth) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      res = await doRequest();
+    } else {
+      clearSession();
+      redirectToLogin();
+    }
+  }
+  return res;
+}
+
+async function readErrorEnvelope(res: Response): Promise<Partial<ApiErrorEnvelope> | null> {
+  try {
+    return (await res.json()) as Partial<ApiErrorEnvelope>;
+  } catch {
+    return null;
+  }
+}
+
 export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
   const {
     method = "GET",
@@ -96,39 +151,24 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     signal,
   } = options;
 
-  const buildHeaders = (): Record<string, string> => {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (auth) {
-      const session = getSession();
-      if (session?.token) headers.Authorization = `Bearer ${session.token}`;
-    }
-    if (workspace) {
-      const workspaceId = getWorkspaceId();
-      if (workspaceId) headers["X-Workspace-Id"] = workspaceId;
-    }
-    return { ...headers, ...extraHeaders };
-  };
-
-  const doRequest = () =>
-    fetch(`${API_URL}${path}`, {
-      method,
-      headers: buildHeaders(),
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
+  const headers = () =>
+    buildHeaders({
+      auth,
+      workspace,
+      json: body !== undefined,
+      extra: extraHeaders,
     });
 
-  let res = await doRequest();
-
-  if (res.status === 401 && auth) {
-    const refreshed = await refreshSession();
-    if (refreshed) {
-      res = await doRequest();
-    } else {
-      clearSession();
-      redirectToLogin();
-    }
-  }
+  const res = await fetchWithRefresh(
+    path,
+    {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      auth,
+    },
+    signal,
+  );
 
   let json: ApiEnvelope<T> | ApiErrorEnvelope | null = null;
   try {
@@ -151,6 +191,32 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   }
 
   return ((json as ApiEnvelope<T> | null)?.payload ?? null) as T;
+}
+
+/**
+ * Descarrega um ficheiro binário de um endpoint autenticado da API (ex.: ZIP de
+ * uma pasta), com refresh automático de token, e dispara o download no browser.
+ */
+export async function downloadFromApi(path: string, fallbackName: string): Promise<void> {
+  const res = await fetchWithRefresh(path, {
+    method: "GET",
+    headers: () => buildHeaders({ auth: true, workspace: true, json: false }),
+    auth: true,
+  });
+
+  if (!res.ok) {
+    const errorEnvelope = await readErrorEnvelope(res);
+    throw new ApiError(
+      errorEnvelope?.message || `Download failed (${res.status})`,
+      res.status,
+      errorEnvelope?.errorCode ?? null,
+    );
+  }
+
+  const blob = await res.blob();
+  const fileName =
+    parseContentDispositionFilename(res.headers.get("content-disposition")) ?? fallbackName;
+  triggerBlobDownload(blob, fileName);
 }
 
 /** PUT direto para o URL pré-assinado do storage, com progresso (XHR). */

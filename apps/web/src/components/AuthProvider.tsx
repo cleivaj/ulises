@@ -38,6 +38,8 @@ interface AuthContextValue {
   logout: () => Promise<void>;
   selectWorkspace: (id: string) => void;
   createWorkspace: (name: string) => Promise<WorkspaceDTO>;
+  /** Reconsulta `/workspaces` (ex.: depois de aceitar um convite ou mudar o nome). */
+  refreshWorkspaces: () => Promise<WorkspaceDTO[]>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -172,6 +174,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [workspaces],
   );
 
+  const refreshWorkspaces = useCallback(async () => {
+    return loadWorkspaces();
+  }, [loadWorkspaces]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -184,6 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       selectWorkspace,
       createWorkspace,
+      refreshWorkspaces,
     }),
     [
       user,
@@ -195,6 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       selectWorkspace,
       createWorkspace,
+      refreshWorkspaces,
     ],
   );
 

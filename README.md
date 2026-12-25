@@ -9,9 +9,14 @@ multi-tenant product from day one.
 | **Olimpo** | The backend platform (Express + TypeScript + DDD API) |
 | **Ítaca** | The storage/backup layer (S3-compatible: Cloudflare R2 in production, MinIO in dev) |
 
-Phase 0 delivers the full vertical slice: accounts, workspaces, a virtual file tree,
-presigned uploads/downloads, versions, trash/restore and a responsive web UI wrapped by
-Capacitor for mobile. See [ARCHITECTURE.md](./ARCHITECTURE.md) and [ROADMAP.md](./ROADMAP.md).
+Phase 0 delivered the vertical slice (accounts, workspaces, virtual file tree, presigned
+uploads/downloads, versions, trash/restore, web UI + Capacitor shell). **Phase 1 adds
+collaboration and sharing**: workspace members, roles and invitations, workspace
+settings/quota, public share links (expiry, optional password, file or folder browsing,
+ZIP of shared folders), inline previews (image, video, audio, PDF, text), streaming ZIP
+of folders, richer search (type filter, sort, pagination) and an installable PWA with an
+offline app shell. See [ARCHITECTURE.md](./ARCHITECTURE.md) and
+[ROADMAP.md](./ROADMAP.md).
 
 ## Monorepo layout
 
@@ -33,7 +38,7 @@ ulises/
 
 - **Runtime**: Node.js 22+ (developed on Node 26), npm workspaces (no pnpm required)
 - **API**: Express 5, TypeScript 6, `tsyringe` DI, Zod 4 validation, Prisma 7 (`prisma-client-js`
-  + `@prisma/adapter-pg`), PostgreSQL 16, AWS SDK v3 (S3-compatible)
+  + `@prisma/adapter-pg`), PostgreSQL 16, AWS SDK v3 (S3-compatible), `archiver` (streaming ZIP)
 - **Web**: Next.js 16 App Router (`output: "export"`), React 19, Tailwind CSS 4, `lucide-react`
 - **Mobile**: Capacitor 9 (Android/iOS) reusing the same web bundle
 - **Storage**: Cloudflare R2 (S3 API) in production; MinIO locally
@@ -86,7 +91,7 @@ Open http://localhost:3000, create an account and start uploading. The API healt
 | `STORAGE_BUCKET` | Bucket name (`ulises`) |
 | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | S3 credentials / R2 API token |
 | `STORAGE_FORCE_PATH_STYLE` | `true` for MinIO, `false` for R2 |
-| `FRONT_URL` | Web origin (reserved for links/emails; CORS reflects the request origin) |
+| `FRONT_URL` | Public web origin used to build invite and share links (e.g. `http://localhost:3000` or `https://app.example.com`). CORS reflects the request origin. |
 
 ### `apps/web/.env.local`
 
@@ -142,11 +147,20 @@ Responses use the envelope `{ message, payload }` on success and
 | `POST` | `/auth/refresh` | — | Rotates the opaque refresh token (reuse revokes the session) |
 | `POST` | `/auth/logout` | — | Deactivates the session for a refresh token |
 | `GET` | `/auth/me` | Bearer | Current user |
-| `GET` | `/workspaces` | Bearer | Workspaces the user belongs to (with role) |
+| `GET` | `/workspaces` | Bearer | Workspaces the user belongs to (with role and quota) |
 | `POST` | `/workspaces` | Bearer | Creates a workspace (owner membership) |
+| `PATCH` | `/workspaces/:workspaceId` | Bearer + workspace | Rename workspace (OWNER/ADMIN) and/or change quota (OWNER only) |
+| `GET` | `/workspaces/:workspaceId/members` | Bearer + workspace | Lists members with roles (any member) |
+| `PATCH` | `/workspaces/:workspaceId/members/:userId` | Bearer + workspace | Changes a member's role (RBAC rules + last-OWNER guard) |
+| `DELETE` | `/workspaces/:workspaceId/members/:userId` | Bearer + workspace | Removes a member (cannot remove the last OWNER) |
+| `GET` | `/workspaces/:workspaceId/invitations` | Bearer + workspace | Open invitations (OWNER/ADMIN) |
+| `POST` | `/workspaces/:workspaceId/invitations` | Bearer + workspace | Creates an invite link for an email + role (OWNER/ADMIN); returned once |
+| `DELETE` | `/workspaces/:workspaceId/invitations/:id` | Bearer + workspace | Revokes a pending invitation |
+| `GET` | `/invitations/:token` | — | Public preview of an invitation (workspace, inviter, role, email, status) |
+| `POST` | `/invitations/:token/accept` | Bearer | Accepts an invitation (must be signed in with the invited email) |
 | `GET` | `/files?parentId=` | Bearer + workspace | Lists a folder + breadcrumbs |
 | `GET` | `/files/trash` | Bearer + workspace | Trash roots (items whose parent isn't trashed) |
-| `GET` | `/files/search?q=&limit=` | Bearer + workspace | Case-insensitive name search (active items) |
+| `GET` | `/files/search?q=&kind=&sort=&order=&limit=&offset=` | Bearer + workspace | Case-insensitive name search; `kind=FILE\|FOLDER`, `sort=name\|updatedAt\|size`, `order=asc\|desc`; returns `{ items, total, limit, offset }` |
 | `GET` | `/files/usage` | Bearer + workspace | Used bytes, quota and file count (includes trash) |
 | `POST` | `/files/folders` | Bearer + workspace | Creates a folder |
 | `PATCH` | `/files/:id` | Bearer + workspace | Rename and/or move (validates cycles/collisions) |
@@ -156,7 +170,24 @@ Responses use the envelope `{ message, payload }` on success and
 | `POST` | `/files/upload/presign` | Bearer + workspace | New file upload **or** new version when `fileId` is provided |
 | `POST` | `/files/upload/complete` | Bearer + workspace | Verifies object size, optional SHA-256 dedupe, commits entry/version |
 | `GET` | `/files/:id/download` | Bearer + workspace | Presigned download URL (attachment disposition) |
+| `GET` | `/files/:id/preview` | Bearer + workspace | Presigned **inline** URL for previews (image/video/audio/PDF/text) |
+| `GET` | `/files/:id/zip` | Bearer + workspace | Streams a ZIP of an active folder subtree (`Folder/…` paths) |
 | `GET` | `/files/:id/versions` | Bearer + workspace | Version history with blob metadata |
+| `POST` | `/files/:id/shares` | Bearer + workspace | Creates a public share link (`{ expiresInHours?: number \| null, password?: string }`; default 7 days); token/url returned once |
+| `GET` | `/files/:id/shares` | Bearer + workspace | Lists share links for an item (no tokens) with access counts |
+| `DELETE` | `/files/:id/shares/:shareId` | Bearer + workspace | Revokes a share link |
+| `GET` | `/public/shares/:token` | — | Public metadata: name, kind, size, expiry, whether a password is required |
+| `POST` | `/public/shares/:token/unlock` | — | Verifies the optional password and returns a short-lived `accessToken` |
+| `GET` | `/public/shares/:token/content?parentId=` | `X-Share-Token` | File: presigned download URL. Folder: listing + breadcrumbs of the current folder |
+| `GET` | `/public/shares/:token/download?entryId=` | `X-Share-Token` | Presigned download URL for a file inside the shared folder |
+| `GET` | `/public/shares/:token/zip?entryId=` | `X-Share-Token` | Streams a ZIP of the shared folder (or a subfolder) |
+
+Invitation tokens and share-link tokens are stored only as SHA-256 hashes. Public share
+access is scoped to the shared subtree: folder listings and downloads reject any entry
+outside the shared folder, and shares of trashed entries or expired/revoked links return
+`404 SHARE_NOT_FOUND`. Auth endpoints are rate-limited per IP (60 requests / 15 min for
+register+login, 120 for refresh) and share unlock is limited to 20 attempts / 15 min;
+responses include `RateLimit-*` headers and `429 RATE_LIMITED` with `Retry-After`.
 
 **Workspace context** is required on `/files/*`: send `X-Workspace-Id: <uuid>` (or use
 `/workspaces/:workspaceId/...` / `?workspaceId=`). Requests without a valid membership get
@@ -207,11 +238,15 @@ npm run typecheck                 # tsc --noEmit for API and web
 npm run build                     # full production build (shared + API + static web)
 ```
 
-Jest covers domain utilities, tenant scoping logic, error envelope and HTTP smoke routes
-without a database. `prisma migrate dev` and a full curl/HTTP smoke flow (register →
-workspace → folder → presign → PUT to MinIO → complete → download → versions → trash →
-restore → permanent delete → refresh rotation/logout) were verified end-to-end against
-the local Docker stack.
+Jest (10 suites, 57 tests) covers domain utilities, RBAC policy, share-link entity and
+share access tokens, rate limiting, folder ZIP helpers, search use case, tenant scoping
+logic, error envelope and HTTP smoke routes without a database. The full flows were also
+verified end-to-end against the local Docker stack with scripted HTTP tests and the real
+browser UI: Phase 0 (register → workspace → folders → presign → PUT to MinIO → complete →
+download → versions → trash/restore/permanent delete → refresh rotation) and Phase 1
+(invite → accept → RBAC → workspace settings → preview → search filters/sorting → folder
+ZIP → public file/folder shares with password, expiry, revocation and subtree isolation →
+PWA install/offline shell).
 
 ## Design decisions at a glance
 
@@ -226,6 +261,16 @@ the local Docker stack.
   content-addressed-by-upload `Blob`s; every content change appends a `FileVersion`.
 - **Static web export**: the same Next.js build serves as a CDN-deployed SPA/PWA and as the
   Capacitor `webDir`, avoiding a duplicated mobile codebase.
+- **Shared RBAC policy**: workspace role rules live in `@ulises/shared` so the API enforces
+  and the web UI renders the same permissions.
+- **Share links are bearer capabilities with hashed tokens**: the raw token is shown once;
+  public endpoints resolve it to a `ShareLink` row, and password-protected shares exchange
+  the password for a short-lived signed share-access token (separate JWT audience).
+- **Streaming ZIPs**: folder downloads are assembled on the fly with `archiver` from
+  storage streams — nothing is staged on API disk.
+- **PWA without a framework**: a small hand-written service worker caches the app shell
+  and hashed static assets (network-first for navigations, never caching query-string URLs
+  or cross-origin API/storage traffic).
 
 See [ARCHITECTURE.md](./ARCHITECTURE.md) for details and [ROADMAP.md](./ROADMAP.md) for
 what comes next.

@@ -12,6 +12,14 @@ export const corsMiddleware = cors({
     "Accept",
     "Origin",
     "X-Workspace-Id",
+    "X-Share-Token",
+  ],
+  exposedHeaders: [
+    "Content-Disposition",
+    "Retry-After",
+    "RateLimit-Limit",
+    "RateLimit-Remaining",
+    "RateLimit-Reset",
   ],
   credentials: true,
 });
