@@ -1,10 +1,22 @@
 import { z } from "zod";
-import { MAX_FILE_SIZE_BYTES, MAX_NAME_LENGTH } from "@ulises/shared";
+import {
+  FILE_KINDS,
+  MAX_FILE_SIZE_BYTES,
+  MAX_NAME_LENGTH,
+  MAX_SHARE_EXPIRY_HOURS,
+  SEARCH_SORTS,
+  SORT_ORDERS,
+} from "@ulises/shared";
 
 const Uuid = z.string().uuid();
 
 export const IdParamSchema = z.object({
   id: Uuid,
+});
+
+export const ShareIdParamSchema = z.object({
+  id: Uuid,
+  shareId: Uuid,
 });
 
 export const ListQuerySchema = z.object({
@@ -13,7 +25,11 @@ export const ListQuerySchema = z.object({
 
 export const SearchQuerySchema = z.object({
   q: z.string().min(1).max(200),
+  kind: z.enum(FILE_KINDS).optional(),
+  sort: z.enum(SEARCH_SORTS).optional(),
+  order: z.enum(SORT_ORDERS).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 
 export const CreateFolderSchema = z.object({
@@ -40,4 +56,28 @@ export const CompleteUploadSchema = z.object({
     .string()
     .regex(/^[a-fA-F0-9]{64}$/, "sha256 must be a 64-character hexadecimal string")
     .optional(),
+});
+
+export const CreateShareLinkSchema = z.object({
+  expiresInHours: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_SHARE_EXPIRY_HOURS)
+    .nullable()
+    .optional(),
+  password: z.string().min(4).max(128).optional(),
+});
+
+export const ShareTokenParamSchema = z.object({
+  token: z.string().min(16).max(200),
+});
+
+export const UnlockShareSchema = z.object({
+  password: z.string().min(1).max(128).optional(),
+});
+
+export const PublicShareQuerySchema = z.object({
+  parentId: Uuid.optional(),
+  entryId: Uuid.optional(),
 });

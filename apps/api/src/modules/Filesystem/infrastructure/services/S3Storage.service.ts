@@ -7,6 +7,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import type { Readable } from "node:stream";
 import { DOWNLOAD_URL_TTL_SECONDS, UPLOAD_URL_TTL_SECONDS } from "@ulises/shared";
 import {
   IStorageService,
@@ -65,6 +66,29 @@ export class S3StorageService implements IStorageService {
       expiresIn: DOWNLOAD_URL_TTL_SECONDS,
     });
     return { url, expiresIn: DOWNLOAD_URL_TTL_SECONDS };
+  }
+
+  async createPreviewUrl(key: string, fileName: string): Promise<PresignedDownloadUrl> {
+    const safeName = fileName.replace(/["\\\r\n]/g, "_");
+    const command = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+      ResponseContentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+    });
+    const url = await getSignedUrl(this.client, command, {
+      expiresIn: DOWNLOAD_URL_TTL_SECONDS,
+    });
+    return { url, expiresIn: DOWNLOAD_URL_TTL_SECONDS };
+  }
+
+  async getObjectStream(key: string): Promise<Readable> {
+    const result = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    if (!result.Body) {
+      throw new Error(`Storage object has no body: ${key}`);
+    }
+    return result.Body as Readable;
   }
 
   async head(key: string): Promise<StoredObjectInfo | null> {

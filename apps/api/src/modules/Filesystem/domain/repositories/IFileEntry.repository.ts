@@ -1,4 +1,19 @@
+import type { FileKind, SearchSort, SortOrder } from "@ulises/shared";
 import { FileEntry } from "../entities/FileEntry.entity";
+
+export interface SearchFilesQuery {
+  query: string;
+  kind?: FileKind;
+  sort: SearchSort;
+  order: SortOrder;
+  limit: number;
+  offset: number;
+}
+
+export interface SearchFilesResult {
+  items: FileEntry[];
+  total: number;
+}
 
 export interface IFileEntryRepository {
   create(entry: FileEntry): Promise<FileEntry>;
@@ -14,7 +29,7 @@ export interface IFileEntryRepository {
     name: string,
     excludeId?: string,
   ): Promise<FileEntry | null>;
-  searchActive(query: string, limit: number): Promise<FileEntry[]>;
+  searchActive(params: SearchFilesQuery): Promise<SearchFilesResult>;
   /** Entradas na lixeira que não têm o pai na lixeira (raízes da lixeira). */
   findTrashRoots(): Promise<FileEntry[]>;
   updateManyDeletedAt(ids: string[], deletedAt: Date): Promise<number>;

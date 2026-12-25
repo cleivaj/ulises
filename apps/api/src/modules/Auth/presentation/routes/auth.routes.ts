@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getAuthController } from "../../../../shared/container/controllers";
 import { authenticate } from "../../../../shared/middleware/authenticate.middleware";
 import { validateBody } from "../../../../shared/middleware/zod-validation.middleware";
+import { createRateLimiter } from "../../../../shared/middleware/rateLimit.middleware";
 import {
   LoginSchema,
   LogoutSchema,
@@ -12,9 +13,13 @@ import {
 const router = Router();
 const controller = getAuthController();
 
-router.post("/register", validateBody(RegisterSchema), controller.register);
-router.post("/login", validateBody(LoginSchema), controller.login);
-router.post("/refresh", validateBody(RefreshTokenSchema), controller.refresh);
+// Proteção contra força bruta / criação massiva de contas (por IP).
+const authLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60 });
+const refreshLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 120 });
+
+router.post("/register", authLimiter, validateBody(RegisterSchema), controller.register);
+router.post("/login", authLimiter, validateBody(LoginSchema), controller.login);
+router.post("/refresh", refreshLimiter, validateBody(RefreshTokenSchema), controller.refresh);
 router.post("/logout", validateBody(LogoutSchema), controller.logout);
 router.get("/me", authenticate, controller.me);
 

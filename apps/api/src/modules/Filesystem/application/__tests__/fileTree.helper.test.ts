@@ -31,7 +31,7 @@ function fakeRepo(entries: FileEntry[]): IFileEntryRepository {
       entries.find(
         (e) => e.parentId === parentId && e.name === name && !e.isTrashed && e.id !== excludeId,
       ) ?? null,
-    searchActive: async () => [],
+    searchActive: async () => ({ items: [], total: 0 }),
     findTrashRoots: async () => [],
     updateManyDeletedAt: jest.fn(),
     restoreMany: jest.fn(),

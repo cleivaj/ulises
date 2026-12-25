@@ -14,6 +14,13 @@ import { PresignUploadUseCase } from "../../application/useCases/PresignUpload.u
 import { CompleteUploadUseCase } from "../../application/useCases/CompleteUpload.useCase";
 import { GetDownloadUrlUseCase } from "../../application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../application/useCases/ListFileVersions.useCase";
+import { GetPreviewUrlUseCase } from "../../application/useCases/GetPreviewUrl.useCase";
+import { GetFolderZipUseCase } from "../../application/useCases/GetFolderZip.useCase";
+import { CreateShareLinkUseCase } from "../../application/useCases/share/CreateShareLink.useCase";
+import { ListShareLinksUseCase } from "../../application/useCases/share/ListShareLinks.useCase";
+import { RevokeShareLinkUseCase } from "../../application/useCases/share/RevokeShareLink.useCase";
+import { sendZipResponse } from "../../../../shared/utils/zipResponse.util";
+import type { FileKind, SearchSort, SortOrder } from "@ulises/shared";
 
 @injectable()
 export class FilesystemController {
@@ -56,6 +63,21 @@ export class FilesystemController {
 
     @inject(TOKENS.ListFileVersionsUseCase)
     private readonly listFileVersionsUseCase: ListFileVersionsUseCase,
+
+    @inject(TOKENS.GetPreviewUrlUseCase)
+    private readonly getPreviewUrlUseCase: GetPreviewUrlUseCase,
+
+    @inject(TOKENS.GetFolderZipUseCase)
+    private readonly getFolderZipUseCase: GetFolderZipUseCase,
+
+    @inject(TOKENS.CreateShareLinkUseCase)
+    private readonly createShareLinkUseCase: CreateShareLinkUseCase,
+
+    @inject(TOKENS.ListShareLinksUseCase)
+    private readonly listShareLinksUseCase: ListShareLinksUseCase,
+
+    @inject(TOKENS.RevokeShareLinkUseCase)
+    private readonly revokeShareLinkUseCase: RevokeShareLinkUseCase,
   ) {}
 
   public readonly list: RequestHandler = async (req, res, next): Promise<void> => {
@@ -81,10 +103,21 @@ export class FilesystemController {
 
   public readonly search: RequestHandler = async (req, res, next): Promise<void> => {
     try {
-      const query = (req.validatedQuery ?? {}) as { q: string; limit?: number };
+      const query = (req.validatedQuery ?? {}) as {
+        q: string;
+        kind?: FileKind;
+        sort?: SearchSort;
+        order?: SortOrder;
+        limit?: number;
+        offset?: number;
+      };
       const payload = await this.searchFilesUseCase.execute({
         query: query.q,
+        kind: query.kind,
+        sort: query.sort,
+        order: query.order,
         limit: query.limit,
+        offset: query.offset,
       });
       res.status(200).json({ message: null, payload });
     } catch (error) {
@@ -201,6 +234,64 @@ export class FilesystemController {
         id: req.params.id as string,
       });
       res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly preview: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const payload = await this.getPreviewUrlUseCase.execute({
+        id: req.params.id as string,
+      });
+      res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly downloadZip: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const { stream, fileName } = await this.getFolderZipUseCase.execute({
+        id: req.params.id as string,
+      });
+      sendZipResponse(res, stream, fileName);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly createShare: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const payload = await this.createShareLinkUseCase.execute({
+        entryId: req.params.id as string,
+        expiresInHours: req.body.expiresInHours,
+        password: req.body.password,
+      });
+      res.status(201).json({ message: "Share link created", payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly listShares: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const payload = await this.listShareLinksUseCase.execute({
+        entryId: req.params.id as string,
+      });
+      res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly revokeShare: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      await this.revokeShareLinkUseCase.execute({
+        entryId: req.params.id as string,
+        shareId: req.params.shareId as string,
+      });
+      res.status(200).json({ message: "Share link revoked", payload: null });
     } catch (error) {
       next(error);
     }

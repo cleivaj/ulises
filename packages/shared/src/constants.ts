@@ -25,3 +25,21 @@ export type FileKind = (typeof FILE_KINDS)[number];
 
 export const UPLOAD_STATUSES = ["PENDING", "COMPLETED", "CANCELLED"] as const;
 export type UploadStatus = (typeof UPLOAD_STATUSES)[number];
+
+export const SHARE_EXPIRY_DAYS = [1, 7, 30, 90] as const;
+export const DEFAULT_SHARE_EXPIRY_DAYS = 7;
+export const MAX_SHARE_EXPIRY_HOURS = 24 * 365;
+
+/** TTL do token de acesso devolvido ao desbloquear um link de partilha. */
+export const SHARE_ACCESS_TTL_SECONDS = 30 * 60;
+
+export const INVITATION_TTL_DAYS = 7;
+
+export const MIN_QUOTA_BYTES = 100 * 1024 * 1024; // 100 MiB
+export const MAX_QUOTA_BYTES = 1024 * 1024 * 1024 * 1024; // 1 TiB
+
+export const SEARCH_SORTS = ["name", "updatedAt", "size"] as const;
+export type SearchSort = (typeof SEARCH_SORTS)[number];
+
+export const SORT_ORDERS = ["asc", "desc"] as const;
+export type SortOrder = (typeof SORT_ORDERS)[number];

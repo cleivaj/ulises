@@ -20,6 +20,8 @@ model User {
   ownedFiles    FileEntry[]       @relation("FileOwner")
   fileVersions  FileVersion[]
   ownedWorkspaces Workspace[]     @relation("WorkspaceOwner")
+  createdShares ShareLink[]       @relation("ShareCreator")
+  sentInvitations WorkspaceInvitation[] @relation("InvitationInviter")
 }
 
 model Session {
@@ -52,6 +54,8 @@ model Workspace {
   blobs          Blob[]
   files          FileEntry[]
   uploadSessions UploadSession[]
+  shareLinks     ShareLink[]
+  invitations    WorkspaceInvitation[]
 
   @@index([ownerId])
 }
@@ -107,6 +111,7 @@ model FileEntry {
   owner     User          @relation("FileOwner", fields: [ownerId], references: [id])
   blob      Blob?         @relation(fields: [blobId], references: [id])
   versions  FileVersion[]
+  shareLinks ShareLink[]
 
   @@index([workspaceId, parentId])
   @@index([workspaceId, deletedAt])
@@ -147,4 +152,49 @@ model UploadSession {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
+}
+
+/// Link público (não autenticado) para um ficheiro ou pasta.
+/// O token nunca é guardado em claro — só o seu SHA-256 (tokenHash).
+model ShareLink {
+  id             String    @id @default(uuid())
+  workspaceId    String
+  entryId        String
+  tokenHash      String    @unique
+  passwordHash   String?
+  createdBy      String
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  accessCount    Int       @default(0)
+  lastAccessedAt DateTime?
+  createdAt      DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  entry     FileEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  creator   User      @relation("ShareCreator", fields: [createdBy], references: [id])
+
+  @@index([workspaceId, entryId])
+  @@index([workspaceId])
+}
+
+/// Convite para um email entrar num workspace com um papel.
+/// O token do convite é guardado apenas como SHA-256.
+model WorkspaceInvitation {
+  id          String    @id @default(uuid())
+  workspaceId String
+  email       String
+  role        String    @default("MEMBER")
+  tokenHash   String    @unique
+  invitedBy   String
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  acceptedBy  String?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  inviter   User      @relation("InvitationInviter", fields: [invitedBy], references: [id])
+
+  @@index([workspaceId])
+  @@index([email])
 }

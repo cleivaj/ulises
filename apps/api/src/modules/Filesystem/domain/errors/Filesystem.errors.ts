@@ -63,3 +63,27 @@ export class UploadIncompleteError extends DomainError {
     super(message, 400, "UPLOAD_INCOMPLETE");
   }
 }
+
+export class ShareNotFoundError extends DomainError {
+  constructor(message = "This share link is no longer available") {
+    super(message, 404, "SHARE_NOT_FOUND");
+  }
+}
+
+export class SharePasswordRequiredError extends DomainError {
+  constructor() {
+    super("This share is protected by a password", 403, "SHARE_PASSWORD_REQUIRED");
+  }
+}
+
+export class InvalidSharePasswordError extends DomainError {
+  constructor() {
+    super("Incorrect share password", 403, "INVALID_SHARE_PASSWORD");
+  }
+}
+
+export class ShareAccessDeniedError extends DomainError {
+  constructor() {
+    super("Unlock this share link first", 401, "SHARE_ACCESS_DENIED");
+  }
+}

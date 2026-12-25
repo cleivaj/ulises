@@ -7,6 +7,8 @@ const TENANT_SCOPED_MODELS = new Set<string>([
   "Blob",
   "FileEntry",
   "UploadSession",
+  "ShareLink",
+  "WorkspaceInvitation",
 ]);
 
 // Operações que aceitam `where` e onde workspaceId deve ser injetado.

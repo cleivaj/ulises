@@ -4,12 +4,18 @@ import type {
   FileEntryDTO,
   FileVersionDTO,
   PresignUploadResponseDTO,
+  PreviewUrlDTO,
+  SearchResultsDTO,
+  ShareEntryDTO,
+  ShareLinkDTO,
+  ShareMetaDTO,
   StorageUsageDTO,
 } from "@ulises/shared";
 import { FileEntry } from "../../domain/entities/FileEntry.entity";
 import { FileVersion } from "../../domain/entities/FileVersion.entity";
 import { Blob } from "../../domain/entities/Blob.entity";
 import { UploadSession } from "../../domain/entities/UploadSession.entity";
+import { ShareLink } from "../../domain/entities/ShareLink.entity";
 
 export function toFileEntryResponse(entry: FileEntry): FileEntryDTO {
   return {
@@ -81,4 +87,76 @@ export function toStorageUsageResponse(
   fileCount: number,
 ): StorageUsageDTO {
   return { usedBytes, quotaBytes, fileCount };
+}
+
+export function toPreviewUrlResponse(
+  url: string,
+  expiresIn: number,
+  entry: FileEntry,
+): PreviewUrlDTO {
+  return {
+    url,
+    fileName: entry.name,
+    mimeType: entry.mimeType,
+    size: entry.size,
+    expiresIn,
+  };
+}
+
+export function toSearchResultsResponse(
+  items: FileEntry[],
+  total: number,
+  limit: number,
+  offset: number,
+): SearchResultsDTO {
+  return {
+    items: items.map(toFileEntryResponse),
+    total,
+    limit,
+    offset,
+  };
+}
+
+export function toShareLinkResponse(
+  share: ShareLink,
+  entry: FileEntry,
+  extras: { token?: string; url?: string } = {},
+): ShareLinkDTO {
+  return {
+    id: share.id,
+    workspaceId: share.workspaceId,
+    entryId: share.entryId,
+    entryName: entry.name,
+    kind: entry.kind,
+    protected: share.isProtected,
+    expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+    revokedAt: share.revokedAt ? share.revokedAt.toISOString() : null,
+    accessCount: share.accessCount,
+    lastAccessedAt: share.lastAccessedAt ? share.lastAccessedAt.toISOString() : null,
+    createdAt: share.createdAt.toISOString(),
+    ...(extras.token ? { token: extras.token } : {}),
+    ...(extras.url ? { url: extras.url } : {}),
+  };
+}
+
+export function toShareMetaResponse(share: ShareLink, entry: FileEntry): ShareMetaDTO {
+  return {
+    kind: entry.kind,
+    name: entry.name,
+    mimeType: entry.mimeType,
+    size: entry.size,
+    requiresPassword: share.isProtected,
+    expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+  };
+}
+
+export function toShareEntryResponse(entry: FileEntry): ShareEntryDTO {
+  return {
+    id: entry.id,
+    name: entry.name,
+    kind: entry.kind,
+    mimeType: entry.mimeType,
+    size: entry.size,
+    updatedAt: entry.updatedAt.toISOString(),
+  };
 }

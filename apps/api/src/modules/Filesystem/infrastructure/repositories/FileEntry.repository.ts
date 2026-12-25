@@ -1,6 +1,10 @@
 import { injectable } from "tsyringe";
 import type { FileKind } from "@ulises/shared";
-import { IFileEntryRepository } from "../../domain/repositories/IFileEntry.repository";
+import {
+  IFileEntryRepository,
+  SearchFilesQuery,
+  SearchFilesResult,
+} from "../../domain/repositories/IFileEntry.repository";
 import { FileEntry } from "../../domain/entities/FileEntry.entity";
 import { prisma } from "../../../../lib/prisma";
 import { FileEntry as PrismaFileEntry } from "../../../../generated/prisma";
@@ -87,16 +91,24 @@ export class FileEntryRepository implements IFileEntryRepository {
     return found ? this.toDomain(found) : null;
   }
 
-  async searchActive(query: string, limit: number): Promise<FileEntry[]> {
-    const rows = await prisma.fileEntry.findMany({
-      where: {
-        deletedAt: null,
-        name: { contains: query, mode: "insensitive" },
-      },
-      orderBy: { updatedAt: "desc" },
-      take: limit,
-    });
-    return rows.map((r) => this.toDomain(r));
+  async searchActive(params: SearchFilesQuery): Promise<SearchFilesResult> {
+    const where = {
+      deletedAt: null,
+      name: { contains: params.query, mode: "insensitive" as const },
+      ...(params.kind ? { kind: params.kind } : {}),
+    };
+    const sortField =
+      params.sort === "name" ? "name" : params.sort === "size" ? "size" : "updatedAt";
+    const [rows, total] = await Promise.all([
+      prisma.fileEntry.findMany({
+        where,
+        orderBy: [{ [sortField]: params.order }, { name: "asc" }],
+        take: params.limit,
+        skip: params.offset,
+      }),
+      prisma.fileEntry.count({ where }),
+    ]);
+    return { items: rows.map((r) => this.toDomain(r)), total };
   }
 
   async findTrashRoots(): Promise<FileEntry[]> {

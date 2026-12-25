@@ -1,4 +1,4 @@
-import type { FileKind, WorkspaceRole } from "./constants";
+import type { FileKind, SearchSort, SortOrder, WorkspaceRole } from "./constants";
 
 /** Envelope de sucesso da API: { message, payload }. */
 export interface ApiEnvelope<T> {
@@ -27,7 +27,57 @@ export interface WorkspaceDTO {
   name: string;
   slug: string;
   role: WorkspaceRole;
+  quotaBytes: number;
   createdAt: string;
+}
+
+export interface UpdateWorkspaceInputDTO {
+  name?: string;
+  quotaBytes?: number;
+}
+
+export interface WorkspaceMemberDTO {
+  userId: string;
+  name: string;
+  email: string;
+  role: WorkspaceRole;
+  joinedAt: string;
+}
+
+export interface UpdateMemberRoleInputDTO {
+  role: WorkspaceRole;
+}
+
+export interface CreateInvitationInputDTO {
+  email: string;
+  role?: Exclude<WorkspaceRole, "OWNER"> | WorkspaceRole;
+}
+
+export type InvitationStatus = "PENDING" | "ACCEPTED" | "EXPIRED" | "REVOKED";
+
+export interface WorkspaceInvitationDTO {
+  id: string;
+  workspaceId: string;
+  email: string;
+  role: WorkspaceRole;
+  invitedBy: string;
+  status: InvitationStatus;
+  expiresAt: string;
+  createdAt: string;
+  /** Só presente na resposta de criação (o token não é recuperável depois). */
+  token?: string;
+  /** URL de aceitação, só presente na criação. */
+  url?: string;
+}
+
+export interface InvitationPreviewDTO {
+  workspaceName: string;
+  workspaceSlug: string;
+  email: string;
+  role: WorkspaceRole;
+  inviterName: string;
+  expiresAt: string;
+  status: InvitationStatus;
 }
 
 export interface AuthPayloadDTO {
@@ -132,4 +182,95 @@ export interface StorageUsageDTO {
   usedBytes: number;
   quotaBytes: number;
   fileCount: number;
+}
+
+export interface PreviewUrlDTO {
+  url: string;
+  fileName: string;
+  mimeType: string | null;
+  size: number;
+  expiresIn: number;
+}
+
+export interface SearchResultsDTO {
+  items: FileEntryDTO[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface SearchFilesInputDTO {
+  q: string;
+  kind?: FileKind;
+  sort?: SearchSort;
+  order?: SortOrder;
+  limit?: number;
+  offset?: number;
+}
+
+export interface CreateShareLinkInputDTO {
+  /** Horas até expirar; `null` = nunca expira; omitido = 7 dias. */
+  expiresInHours?: number | null;
+  password?: string;
+}
+
+export interface ShareLinkDTO {
+  id: string;
+  workspaceId: string;
+  entryId: string;
+  entryName: string;
+  kind: FileKind;
+  protected: boolean;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  accessCount: number;
+  lastAccessedAt: string | null;
+  createdAt: string;
+  /** Só presente na criação do link. */
+  token?: string;
+  /** URL pública só presente na criação do link. */
+  url?: string;
+}
+
+export interface ShareMetaDTO {
+  kind: FileKind;
+  name: string;
+  mimeType: string | null;
+  size: number;
+  requiresPassword: boolean;
+  expiresAt: string | null;
+}
+
+export interface ShareEntryDTO {
+  id: string;
+  name: string;
+  kind: FileKind;
+  mimeType: string | null;
+  size: number;
+  updatedAt: string;
+}
+
+export interface ShareBreadcrumbDTO {
+  id: string | null;
+  name: string;
+}
+
+export interface ShareContentDTO {
+  kind: FileKind;
+  name: string;
+  mimeType: string | null;
+  size: number;
+  expiresAt: string | null;
+  /** Ficheiro: URL de descarga pré-assinado. */
+  downloadUrl?: string;
+  /** Pasta: listagem da pasta atual. */
+  entries?: ShareEntryDTO[];
+  breadcrumbs?: ShareBreadcrumbDTO[];
+  currentFolderId?: string | null;
+}
+
+export interface UnlockShareResponseDTO {
+  accessToken: string;
+  expiresIn: number;
+  share: ShareMetaDTO;
 }

@@ -10,10 +10,12 @@ import {
 import {
   CompleteUploadSchema,
   CreateFolderSchema,
+  CreateShareLinkSchema,
   IdParamSchema,
   ListQuerySchema,
   PresignUploadSchema,
   SearchQuerySchema,
+  ShareIdParamSchema,
   UpdateEntrySchema,
 } from "../schemas/Filesystem.schema";
 
@@ -33,7 +35,23 @@ router.post("/upload/presign", validateBody(PresignUploadSchema), controller.pre
 router.post("/upload/complete", validateBody(CompleteUploadSchema), controller.completeUpload);
 
 router.get("/:id/download", validateParams(IdParamSchema), controller.download);
+router.get("/:id/preview", validateParams(IdParamSchema), controller.preview);
+router.get("/:id/zip", validateParams(IdParamSchema), controller.downloadZip);
 router.get("/:id/versions", validateParams(IdParamSchema), controller.listVersions);
+
+router.get("/:id/shares", validateParams(IdParamSchema), controller.listShares);
+router.post(
+  "/:id/shares",
+  validateParams(IdParamSchema),
+  validateBody(CreateShareLinkSchema),
+  controller.createShare,
+);
+router.delete(
+  "/:id/shares/:shareId",
+  validateParams(ShareIdParamSchema),
+  controller.revokeShare,
+);
+
 router.patch(
   "/:id",
   validateParams(IdParamSchema),

@@ -1,7 +1,17 @@
 export const WORKSPACE_TOKENS = {
   IWorkspaceRepository: Symbol.for("IWorkspaceRepository"),
   IWorkspaceMemberRepository: Symbol.for("IWorkspaceMemberRepository"),
+  IInvitationRepository: Symbol.for("IInvitationRepository"),
   ListMyWorkspacesUseCase: Symbol.for("ListMyWorkspacesUseCase"),
   CreateWorkspaceUseCase: Symbol.for("CreateWorkspaceUseCase"),
+  UpdateWorkspaceUseCase: Symbol.for("UpdateWorkspaceUseCase"),
+  ListMembersUseCase: Symbol.for("ListMembersUseCase"),
+  UpdateMemberRoleUseCase: Symbol.for("UpdateMemberRoleUseCase"),
+  RemoveMemberUseCase: Symbol.for("RemoveMemberUseCase"),
+  InviteMemberUseCase: Symbol.for("InviteMemberUseCase"),
+  ListInvitationsUseCase: Symbol.for("ListInvitationsUseCase"),
+  RevokeInvitationUseCase: Symbol.for("RevokeInvitationUseCase"),
+  PreviewInvitationUseCase: Symbol.for("PreviewInvitationUseCase"),
+  AcceptInvitationUseCase: Symbol.for("AcceptInvitationUseCase"),
   WorkspaceController: Symbol.for("WorkspaceController"),
 } as const;

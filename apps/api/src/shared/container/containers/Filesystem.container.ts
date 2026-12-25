@@ -4,7 +4,9 @@ import { FileEntryRepository } from "../../../modules/Filesystem/infrastructure/
 import { BlobRepository } from "../../../modules/Filesystem/infrastructure/repositories/Blob.repository";
 import { FileVersionRepository } from "../../../modules/Filesystem/infrastructure/repositories/FileVersion.repository";
 import { UploadSessionRepository } from "../../../modules/Filesystem/infrastructure/repositories/UploadSession.repository";
+import { ShareLinkRepository } from "../../../modules/Filesystem/infrastructure/repositories/ShareLink.repository";
 import { S3StorageService } from "../../../modules/Filesystem/infrastructure/services/S3Storage.service";
+import { ZipService } from "../../../modules/Filesystem/infrastructure/services/Zip.service";
 import { ListFolderUseCase } from "../../../modules/Filesystem/application/useCases/ListFolder.useCase";
 import { ListTrashUseCase } from "../../../modules/Filesystem/application/useCases/ListTrash.useCase";
 import { SearchFilesUseCase } from "../../../modules/Filesystem/application/useCases/SearchFiles.useCase";
@@ -18,7 +20,19 @@ import { PresignUploadUseCase } from "../../../modules/Filesystem/application/us
 import { CompleteUploadUseCase } from "../../../modules/Filesystem/application/useCases/CompleteUpload.useCase";
 import { GetDownloadUrlUseCase } from "../../../modules/Filesystem/application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../../modules/Filesystem/application/useCases/ListFileVersions.useCase";
+import { GetPreviewUrlUseCase } from "../../../modules/Filesystem/application/useCases/GetPreviewUrl.useCase";
+import { GetFolderZipUseCase } from "../../../modules/Filesystem/application/useCases/GetFolderZip.useCase";
+import { CreateShareLinkUseCase } from "../../../modules/Filesystem/application/useCases/share/CreateShareLink.useCase";
+import { ListShareLinksUseCase } from "../../../modules/Filesystem/application/useCases/share/ListShareLinks.useCase";
+import { RevokeShareLinkUseCase } from "../../../modules/Filesystem/application/useCases/share/RevokeShareLink.useCase";
+import { ResolveShareUseCase } from "../../../modules/Filesystem/application/useCases/share/ResolveShare.useCase";
+import { GetPublicShareMetaUseCase } from "../../../modules/Filesystem/application/useCases/share/GetPublicShareMeta.useCase";
+import { UnlockShareUseCase } from "../../../modules/Filesystem/application/useCases/share/UnlockShare.useCase";
+import { GetPublicShareContentUseCase } from "../../../modules/Filesystem/application/useCases/share/GetPublicShareContent.useCase";
+import { GetPublicShareDownloadUseCase } from "../../../modules/Filesystem/application/useCases/share/GetPublicShareDownload.useCase";
+import { GetPublicShareZipUseCase } from "../../../modules/Filesystem/application/useCases/share/GetPublicShareZip.useCase";
 import { FilesystemController } from "../../../modules/Filesystem/presentation/controllers/filesystem.controller";
+import { PublicShareController } from "../../../modules/Filesystem/presentation/controllers/publicShare.controller";
 
 export function setupFilesystemContainer(): void {
   container.registerSingleton(
@@ -34,7 +48,12 @@ export function setupFilesystemContainer(): void {
     FILESYSTEM_TOKENS.IUploadSessionRepository,
     UploadSessionRepository,
   );
+  container.registerSingleton(
+    FILESYSTEM_TOKENS.IShareLinkRepository,
+    ShareLinkRepository,
+  );
   container.registerSingleton(FILESYSTEM_TOKENS.IStorageService, S3StorageService);
+  container.registerSingleton(FILESYSTEM_TOKENS.IZipService, ZipService);
 
   container.register(FILESYSTEM_TOKENS.ListFolderUseCase, ListFolderUseCase);
   container.register(FILESYSTEM_TOKENS.ListTrashUseCase, ListTrashUseCase);
@@ -61,9 +80,46 @@ export function setupFilesystemContainer(): void {
     FILESYSTEM_TOKENS.ListFileVersionsUseCase,
     ListFileVersionsUseCase,
   );
+  container.register(FILESYSTEM_TOKENS.GetPreviewUrlUseCase, GetPreviewUrlUseCase);
+  container.register(FILESYSTEM_TOKENS.GetFolderZipUseCase, GetFolderZipUseCase);
+
+  container.register(
+    FILESYSTEM_TOKENS.CreateShareLinkUseCase,
+    CreateShareLinkUseCase,
+  );
+  container.register(
+    FILESYSTEM_TOKENS.ListShareLinksUseCase,
+    ListShareLinksUseCase,
+  );
+  container.register(
+    FILESYSTEM_TOKENS.RevokeShareLinkUseCase,
+    RevokeShareLinkUseCase,
+  );
+  container.register(FILESYSTEM_TOKENS.ResolveShareUseCase, ResolveShareUseCase);
+  container.register(
+    FILESYSTEM_TOKENS.GetPublicShareMetaUseCase,
+    GetPublicShareMetaUseCase,
+  );
+  container.register(FILESYSTEM_TOKENS.UnlockShareUseCase, UnlockShareUseCase);
+  container.register(
+    FILESYSTEM_TOKENS.GetPublicShareContentUseCase,
+    GetPublicShareContentUseCase,
+  );
+  container.register(
+    FILESYSTEM_TOKENS.GetPublicShareDownloadUseCase,
+    GetPublicShareDownloadUseCase,
+  );
+  container.register(
+    FILESYSTEM_TOKENS.GetPublicShareZipUseCase,
+    GetPublicShareZipUseCase,
+  );
 
   container.registerSingleton(
     FILESYSTEM_TOKENS.FilesystemController,
     FilesystemController,
+  );
+  container.registerSingleton(
+    FILESYSTEM_TOKENS.PublicShareController,
+    PublicShareController,
   );
 }
