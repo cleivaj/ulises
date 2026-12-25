@@ -14,8 +14,12 @@ const router = Router();
 const controller = getAuthController();
 
 // Proteção contra força bruta / criação massiva de contas (por IP).
-const authLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60 });
-const refreshLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 120 });
+const authLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 60, name: "auth" });
+const refreshLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  name: "refresh",
+});
 
 router.post("/register", authLimiter, validateBody(RegisterSchema), controller.register);
 router.post("/login", authLimiter, validateBody(LoginSchema), controller.login);

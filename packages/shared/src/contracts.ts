@@ -258,6 +258,11 @@ export interface SearchResultsDTO {
 export interface SearchFilesInputDTO {
   q: string;
   kind?: FileKind;
+  /** Prefixo de MIME, ex.: "image/", "application/pdf". */
+  mime?: string;
+  /** Datas ISO-8601 para filtrar por updatedAt. */
+  modifiedAfter?: string;
+  modifiedBefore?: string;
   sort?: SearchSort;
   order?: SortOrder;
   limit?: number;

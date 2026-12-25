@@ -46,7 +46,17 @@ describe("SearchFilesUseCase", () => {
     const result = await useCase.execute({ query: "  report  " });
 
     expect(calls).toEqual([
-      { query: "report", kind: undefined, sort: "updatedAt", order: "desc", limit: 50, offset: 0 },
+      {
+        query: "report",
+        kind: undefined,
+        mime: undefined,
+        modifiedAfter: undefined,
+        modifiedBefore: undefined,
+        sort: "updatedAt",
+        order: "desc",
+        limit: 50,
+        offset: 0,
+      },
     ]);
     expect(result.total).toBe(12);
     expect(result.limit).toBe(50);
@@ -68,6 +78,44 @@ describe("SearchFilesUseCase", () => {
     await useCase.execute({ query: "x", sort: "name", limit: 500, offset: -3 });
 
     expect(calls[0]).toMatchObject({ sort: "name", order: "asc", limit: 100, offset: 0 });
+  });
+
+  it("passes mime prefix and date filters (normalized) to the repository", async () => {
+    const calls: SearchFilesQuery[] = [];
+    const repo = {
+      searchActive: async (query: SearchFilesQuery): Promise<SearchFilesResult> => {
+        calls.push(query);
+        return { items: [], total: 0 };
+      },
+    } as unknown as IFileEntryRepository;
+
+    const useCase = new SearchFilesUseCase(repo);
+    await useCase.execute({
+      query: "photo",
+      mime: " IMAGE/ ",
+      modifiedAfter: "2026-01-01T00:00:00.000Z",
+      modifiedBefore: "2026-02-01T00:00:00.000Z",
+      sort: "size",
+      order: "asc",
+    });
+
+    expect(calls[0]).toMatchObject({
+      query: "photo",
+      mime: "image/",
+      modifiedAfter: new Date("2026-01-01T00:00:00.000Z"),
+      modifiedBefore: new Date("2026-02-01T00:00:00.000Z"),
+      sort: "size",
+      order: "asc",
+    });
+  });
+
+  it("rejects invalid date filters with a 400 error", async () => {
+    const searchActive = jest.fn();
+    const useCase = new SearchFilesUseCase({ searchActive } as unknown as IFileEntryRepository);
+    await expect(
+      useCase.execute({ query: "x", modifiedAfter: "not-a-date" }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(searchActive).not.toHaveBeenCalled();
   });
 
   it("short-circuits blank queries without hitting the repository", async () => {

@@ -1,7 +1,10 @@
 import { THUMBNAIL_MAX_DIMENSION, THUMBNAIL_MIME_TYPE } from "@ulises/shared";
 import {
   isThumbnailableImage,
+  isThumbnailableMedia,
+  resolveThumbnailSourceKind,
   THUMBNAIL_MAX_SOURCE_BYTES,
+  THUMBNAIL_MAX_VIDEO_SOURCE_BYTES,
   thumbnailStorageKey,
 } from "../thumbnail.helper";
 import { renderThumbnail } from "../../infrastructure/services/thumbnail.render";
@@ -23,6 +26,19 @@ describe("thumbnail helpers", () => {
     for (const mime of ["image/svg+xml", "application/pdf", "text/plain", "", null, undefined]) {
       expect(isThumbnailableImage(mime)).toBe(false);
     }
+  });
+
+  it("classifies image, PDF and video sources; rejects others", () => {
+    expect(resolveThumbnailSourceKind("image/png")).toBe("image");
+    expect(resolveThumbnailSourceKind("application/pdf")).toBe("pdf");
+    expect(resolveThumbnailSourceKind("video/mp4")).toBe("video");
+    expect(resolveThumbnailSourceKind("video/webm")).toBe("video");
+    expect(isThumbnailableMedia("application/pdf")).toBe(true);
+    expect(isThumbnailableMedia("video/quicktime")).toBe(true);
+    expect(resolveThumbnailSourceKind("image/svg+xml")).toBeNull();
+    expect(resolveThumbnailSourceKind("text/plain")).toBeNull();
+    expect(isThumbnailableMedia("application/zip")).toBe(false);
+    expect(THUMBNAIL_MAX_VIDEO_SOURCE_BYTES).toBe(512 * 1024 * 1024);
   });
 
   it("builds deterministic storage keys per workspace and blob", () => {

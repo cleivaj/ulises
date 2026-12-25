@@ -8,11 +8,16 @@ import { container } from "tsyringe";
 import { TOKENS } from "./shared/container/tokens";
 import type { IThumbnailWorker } from "./modules/Filesystem/domain/services/IThumbnail.service";
 import type { IMaintenanceWorker } from "./modules/Filesystem/domain/services/IMaintenance.service";
+import { closeRateLimitStore } from "./shared/middleware/rateLimit.middleware";
 
 validateEnv();
 
 const port = Number(process.env.PORT ?? 3001);
 const app = createApp();
+
+if (process.env.NODE_ENV === "production" && !process.env.CORS_ORIGINS) {
+  logger.warn("CORS_ORIGINS is not set in production; CORS reflects any origin");
+}
 
 // Worker de thumbnails: in-process por omissão; pode ser desligado na API
 // (THUMBNAIL_WORKER_ENABLED=false) para correr num processo dedicado.
@@ -43,7 +48,11 @@ async function shutdown(signal: string): Promise<void> {
   thumbnailWorker?.stop();
   maintenanceWorker?.stop();
   server.close(() => {
-    void prisma.$disconnect().finally(() => process.exit(0));
+    void closeRateLimitStore()
+      .catch(() => undefined)
+      .then(() => prisma.$disconnect())
+      .catch(() => undefined)
+      .finally(() => process.exit(0));
   });
   setTimeout(() => process.exit(1), 10_000).unref();
 }

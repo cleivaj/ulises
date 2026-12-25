@@ -30,4 +30,32 @@ describe("Olimpo API (HTTP smoke, sem BD)", () => {
     expect(res.body.ok).toBe(false);
     expect(Array.isArray(res.body.details)).toBe(true);
   });
+
+  it("returns 400 INVALID_BODY for malformed JSON", async () => {
+    const res = await request(app)
+      .post("/api/v1/auth/login")
+      .set("Content-Type", "application/json")
+      .send("{ not valid json");
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      message: "Invalid JSON body",
+      errorCode: "INVALID_BODY",
+      ok: false,
+    });
+  });
+
+  it("returns 413 PAYLOAD_TOO_LARGE above the JSON limit", async () => {
+    const res = await request(app)
+      .post("/api/v1/auth/login")
+      .send({ email: "a@b.c", password: "x".repeat(1_200_000) });
+    expect(res.status).toBe(413);
+    expect(res.body).toMatchObject({ errorCode: "PAYLOAD_TOO_LARGE", ok: false });
+  });
+
+  it("sends baseline security headers (helmet)", async () => {
+    const res = await request(app).get("/api/v1/health");
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["x-frame-options"] ?? res.headers["content-security-policy"]).toBeTruthy();
+    expect(res.headers["x-powered-by"]).toBeUndefined();
+  });
 });

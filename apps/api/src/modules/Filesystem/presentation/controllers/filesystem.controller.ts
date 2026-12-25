@@ -126,6 +126,9 @@ export class FilesystemController {
       const query = (req.validatedQuery ?? {}) as {
         q: string;
         kind?: FileKind;
+        mime?: string;
+        modifiedAfter?: string;
+        modifiedBefore?: string;
         sort?: SearchSort;
         order?: SortOrder;
         limit?: number;
@@ -134,6 +137,9 @@ export class FilesystemController {
       const payload = await this.searchFilesUseCase.execute({
         query: query.q,
         kind: query.kind,
+        mime: query.mime,
+        modifiedAfter: query.modifiedAfter,
+        modifiedBefore: query.modifiedBefore,
         sort: query.sort,
         order: query.order,
         limit: query.limit,

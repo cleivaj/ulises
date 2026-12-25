@@ -16,9 +16,12 @@ workspace settings/quota, public share links (expiry, optional password, file or
 browsing, view-only links, download limits, access activity log, ZIP of shared folders),
 inline previews (image, video, audio, PDF, text),
 streaming ZIP of folders, richer search (type filter, sort, pagination), S3 **multipart
-uploads** with pause/resume/retry/cancel for files above 8 MiB, **async image thumbnails**
-with a DB-backed worker, upload rate limiting and an installable PWA with an offline app
-shell. See [ARCHITECTURE.md](./ARCHITECTURE.md) and [ROADMAP.md](./ROADMAP.md).
+uploads** with pause/resume/retry/cancel for files above 8 MiB, **async thumbnails** for
+images, PDF and video with a DB-backed worker, Redis-backed rate limiting, search filters
+(media type, date range, kind, sort, pagination + Postgres trigram index) and an
+installable PWA with an offline app shell. Phase 1 is complete and CI-tested. See
+[ARCHITECTURE.md](./ARCHITECTURE.md), [SECURITY.md](./SECURITY.md) and
+[ROADMAP.md](./ROADMAP.md).
 
 ## Monorepo layout
 
@@ -48,13 +51,16 @@ ulises/
 
 ## Quick start
 
-Prerequisites: Node 22+, npm 10+, Docker with Compose.
+Prerequisites: Node 22+ (CI uses Node 24), npm 10+, Docker with Compose. For media
+thumbnails install **poppler-utils** (`pdftoppm`) and optionally system `ffmpeg` on PATH
+(video thumbnails fall back to the static binary shipped by `@ffmpeg-installer/ffmpeg`,
+which is installed as an npm dependency). `unzip` is only needed for the E2E smoke tests.
 
 ```bash
 # 1. Install dependencies (all workspaces)
 npm install
 
-# 2. Start Postgres (:5433) and MinIO (:9000 / console :9001)
+# 2. Start Postgres (:5433), MinIO (:9000 / console :9001) and Redis (:6380)
 npm run db:up
 
 # 3. Environment files
@@ -95,6 +101,8 @@ Open http://localhost:3000, create an account and start uploading. The API healt
 | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | S3 credentials / R2 API token |
 | `STORAGE_FORCE_PATH_STYLE` | `true` for MinIO, `false` for R2 |
 | `FRONT_URL` | Public web origin used to build invite and share links (e.g. `http://localhost:3000` or `https://app.example.com`). CORS reflects the request origin. |
+| `RATE_LIMIT_REDIS_URL` | Optional (`redis://localhost:6380` with Docker Compose). When set, rate limits use Redis with an atomic Lua counter shared across API instances; if Redis fails the limiter falls back to in-memory counters. Without it, limits are per process. |
+| `FFMPEG_PATH` / `PDFTOPPM_PATH` | Optional overrides for the `ffmpeg` and `pdftoppm` binaries used for video/PDF thumbnails. Defaults: bundled `@ffmpeg-installer/ffmpeg` (or `ffmpeg` on PATH) and `pdftoppm` on PATH. |
 | `THUMBNAIL_WORKER_ENABLED` | Optional (`true` by default). Set to `false` to disable the in-process thumbnail worker on an API instance (e.g., when running the dedicated worker process). Claims are atomic, so multiple instances can run the worker safely. |
 | `MAINTENANCE_ENABLED` | Optional (`true` by default). Enables the periodic cleanup job inside the API process (audit retention + expired pending upload sessions). |
 | `AUDIT_RETENTION_DAYS` | Optional (`90` by default). Share access audit events older than this are purged; `0` disables the purge. |
@@ -166,11 +174,12 @@ lifecycle rule aborting incomplete multipart uploads after ~1 day is recommended
 clean up sessions abandoned forever. Part uploads do not require exposing the `ETag`
 header, so the R2 CORS policy above is sufficient as-is.
 
-### Async image thumbnails
+### Async thumbnails (images, PDF, video)
 
 Uploads of raster images (`image/jpeg`, `image/png`, `image/webp`, `image/gif`,
-`image/avif`, `image/tiff`) trigger a background thumbnail job; the upload response is
-never blocked by image processing.
+`image/avif`, `image/tiff`), PDFs (`application/pdf`) and videos (`video/*`, e.g. mp4,
+webm, mov, mkv) trigger a background thumbnail job; the upload response is never blocked
+by processing.
 
 - State lives on `Blob`: `thumbnailStatus` (`NONE → PENDING → PROCESSING → READY | FAILED`),
   `thumbnailKey`, dimensions, attempts and last error. Existing image blobs were backfilled
@@ -181,17 +190,25 @@ never blocked by image processing.
   the worker; a 3-second poll picks up pending jobs and reclaims `PROCESSING` jobs stuck
   for more than 5 minutes (e.g., after a crash). Claims use a conditional `updateMany`, so
   several API/worker instances can run safely without processing the same blob twice.
-- Processing downloads the source (up to 32 MiB), applies EXIF rotation, fits it inside a
-  400×400 box without upscaling, encodes WebP (quality 80) with `sharp`, uploads it to
-  `workspaces/<workspaceId>/thumbnails/<blobId>.webp` and stores dimensions on the blob.
-  Transient failures retry up to 3 attempts, then become `FAILED` with the error recorded;
-  unsupported or oversized sources fail immediately.
+- Processing per type:
+  - **images** (≤32 MiB): EXIF rotation, fit inside 400×400 without upscaling, WebP
+    (quality 80) with `sharp`;
+  - **PDF** (≤32 MiB): first page rendered with `pdftoppm` (`poppler-utils`) at up to 800px,
+    then resized/converted to WebP with `sharp`;
+  - **video** (≤512 MiB): streamed to a temp file, one frame extracted with `ffmpeg`
+    (second 1, falling back to the first frame for short clips), converted to WebP;
+  - output is uploaded to `workspaces/<workspaceId>/thumbnails/<blobId>.webp`, dimensions
+    are stored on the blob, and temp files are always removed. `FFMPEG_PATH`/`PDFTOPPM_PATH`
+    override binaries; video defaults to the static `@ffmpeg-installer` binary if present.
+  - Transient failures retry up to 3 attempts, then become `FAILED` with the error recorded;
+    unsupported or oversized sources fail immediately (`FAILED`); missing tools fail
+    immediately with a clear error.
 - `GET /files/:id/thumbnail` returns the state and, when `READY`, a short-lived presigned
   inline URL. Thumbnails belong to the **blob**, so deduplicated uploads and new versions
   reuse or regenerate them; permanent blob deletion removes the thumbnail object too.
 - The web explorer shows the thumbnail in the file row (`FileThumbnail` component), polls
-  briefly while `PENDING`/`PROCESSING`, and falls back to the file-type icon for non-images,
-  failures or expired URLs. `.env.example` documents `THUMBNAIL_WORKER_ENABLED`.
+  briefly while `PENDING`/`PROCESSING`, and falls back to the file-type icon for
+  non-media, failures or expired URLs. `.env.example` documents all worker/env flags.
 
 ### Worker process & maintenance
 
@@ -249,7 +266,7 @@ Responses use the envelope `{ message, payload }` on success and
 | `POST` | `/invitations/:token/accept` | Bearer | Accepts an invitation (must be signed in with the invited email) |
 | `GET` | `/files?parentId=` | Bearer + workspace | Lists a folder + breadcrumbs |
 | `GET` | `/files/trash` | Bearer + workspace | Trash roots (items whose parent isn't trashed) |
-| `GET` | `/files/search?q=&kind=&sort=&order=&limit=&offset=` | Bearer + workspace | Case-insensitive name search; `kind=FILE\|FOLDER`, `sort=name\|updatedAt\|size`, `order=asc\|desc`; returns `{ items, total, limit, offset }` |
+| `GET` | `/files/search?q=&kind=&mime=&modifiedAfter=&modifiedBefore=&sort=&order=&limit=&offset=` | Bearer + workspace | Case-insensitive name search (GIN trigram index on `name`); `kind=FILE\|FOLDER`, `mime` prefix (ex.: `image/`, `application/pdf`), ISO dates for `updatedAt`, `sort=name\|updatedAt\|size`, `order=asc\|desc`; returns `{ items, total, limit, offset }` |
 | `GET` | `/files/usage` | Bearer + workspace | Used bytes, quota and file count (includes trash) |
 | `POST` | `/files/folders` | Bearer + workspace | Creates a folder |
 | `PATCH` | `/files/:id` | Bearer + workspace | Rename and/or move (validates cycles/collisions) |
@@ -311,7 +328,8 @@ endpoints (presign/parts/complete/abort) to 600 requests / 15 min; responses inc
 | `npm run build:shared` | Compiles `packages/shared` to `dist/` (needed before API/web dev) |
 | `npm test` | API unit tests (Jest) + shared tests (`node --test`) |
 | `npm run typecheck` / `npm run lint` | TypeScript checks for API and web |
-| `npm run db:up` / `npm run db:down` | Start/stop Postgres + MinIO |
+| `npm run db:up` / `npm run db:down` | Start/stop Postgres + MinIO + Redis |
+| `npm run smoke` | Runs the E2E smoke suites in `scripts/smoke/` against a running API (`API_URL` overrides the default `http://localhost:3001/api/v1`) |
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:generate` | Regenerate Prisma Client into `apps/api/src/generated/prisma` |
 | `npm run mobile:sync` | Rebuilds web and copies `out/` into the Capacitor project |
@@ -344,28 +362,31 @@ device build it must point to an API reachable from the phone (LAN IP or HTTPS d
 npm test                          # Jest unit tests (API) + node:test (shared)
 npm run typecheck                 # tsc --noEmit for API and web
 npm run build                     # full production build (shared + API + static web)
+npm run db:deploy -w @ulises/api  # apply migrations (production/CI)
+npm run smoke                     # E2E smoke suites against a running API
 ```
 
-Jest (16 suites, 85 tests) covers domain utilities, RBAC policy, share-link entity
-(expiry, revocation, download flags/limits) and share access tokens, rate limiting,
-multipart upload validation helpers, thumbnail helpers + real `sharp` render tests
-(resize/aspect ratio/no-upscale/corrupt input), folder ZIP helpers, ZipService bounded
-concurrency + cancellation (real archiver), retention utils, MaintenanceService purge
-logic, CORS allowlist parsing, search use case, tenant scoping logic, error envelope and
-HTTP smoke routes without a database. The full flows were also verified end-to-end
-against the local Docker stack with scripted HTTP tests and the real browser UI: Phase 0
-(register → workspace → folders → presign → PUT to MinIO → complete → download → versions
-→ trash/restore/permanent delete → refresh rotation) and Phase 1 (invite → accept → RBAC
-→ workspace settings → preview → search filters/sorting → folder ZIP (including a ~5 MiB
-nested folder checked with `unzip`/SHA-256) → public file/folder shares with password,
-expiry, revocation and subtree isolation → share view-only mode, download limits and
-audit events → PWA install/offline shell → S3 multipart uploads: out-of-order parts,
-missing-part rejection and retry, new version, dedupe, abort, cross-tenant isolation,
-browser pause/resume and retry after a simulated storage outage → async thumbnails:
-400×200 and 320×400 WebP output, no upscaling, corrupt image → FAILED after bounded
-retries, dedupe reuse, new version, trash/restore, non-images stay NONE, browser row
-thumbnail after upload → standalone `dist/worker.js` run deleting seeded old audit/upload
-rows and exiting gracefully on SIGTERM).
+Jest (17 suites, 100 tests) covers domain utilities, RBAC policy, share-link entity
+(expiry, revocation, download flags/limits) and share access tokens, rate limiting
+(memory + Redis store contract + fallback), multipart upload validation helpers,
+thumbnail helpers + real `sharp`/`pdftoppm`/`ffmpeg` render tests (images, PDF, video,
+short-video fallback, corrupt inputs), folder ZIP helpers, ZipService bounded concurrency
++ cancellation (real archiver), retention utils, MaintenanceService purge logic, CORS
+allowlist parsing, search use case (kind/mime/date filters), tenant scoping logic, error
+envelope (including malformed JSON and payload-too-large) and HTTP smoke routes without a
+database.
+
+The E2E smoke suites now live in [`scripts/smoke/`](./scripts/smoke/) and run via
+`npm run smoke` (also in CI, see `.github/workflows/ci.yml`, with Postgres + MinIO + Redis
+and the compiled `dist/index.js`). Suites cover Phase 0, Phase 1 (invitations/RBAC,
+previews, search, folder ZIP incl. a ~5 MiB nested folder, public shares), multipart
+uploads, share hardening/download limits/audit, image/PDF/video thumbnails, search
+filters, and bounded ZIP extraction. The worker (`node dist/worker.js`) and maintenance
+retention were also verified against seeded old rows; browser E2E verifies the explorer,
+sharing, previews, thumbnails, multipart pause/resume/retry and sharing pages.
+
+Security model, controls, known limitations and the production deployment checklist are
+documented in [SECURITY.md](./SECURITY.md).
 
 ## Design decisions at a glance
 
@@ -388,6 +409,12 @@ rows and exiting gracefully on SIGTERM).
 - **Streaming ZIPs**: folder downloads are assembled on the fly with `archiver`; a
   sequential pump opens one storage object stream at a time with backpressure — nothing
   is staged on API disk.
+- **Rate limiting scales with Redis**: fixed-window limits use Redis (atomic Lua
+  `INCR`+`PEXPIRE`) when `RATE_LIMIT_REDIS_URL` is set, with in-memory fallback; the same
+  middleware powers auth, uploads, share unlock and public share routes.
+- **Media thumbnails**: images via `sharp`, PDFs via `pdftoppm`, videos via `ffmpeg`
+  (bundled static binary by default), all in the DB-backed worker; thumbnails are WebP
+  stored per blob and exposed via short-lived presigned URLs.
 - **Worker & maintenance**: a small DB-backed worker handles thumbnails + retention
   cleanup; it can run inside the API (default) or as a separate process (`worker.ts`) with
   atomic job claims and idempotent deletes.

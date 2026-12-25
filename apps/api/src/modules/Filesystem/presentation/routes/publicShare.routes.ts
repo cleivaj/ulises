@@ -17,7 +17,19 @@ import {
 const router = Router();
 const controller = getPublicShareController();
 // Limita tentativas de password em links protegidos (por IP).
-const unlockLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
+const unlockLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  name: "share-unlock",
+});
+// Travão genérico para abuso das rotas públicas (metadados/conteúdo/download/ZIP).
+const publicShareLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 2000,
+  name: "share-public",
+});
+
+router.use(publicShareLimiter);
 
 router.get("/:token", validateParams(ShareTokenParamSchema), controller.meta);
 router.post(

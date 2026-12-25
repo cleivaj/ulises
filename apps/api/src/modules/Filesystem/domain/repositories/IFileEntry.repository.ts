@@ -4,6 +4,9 @@ import { FileEntry } from "../entities/FileEntry.entity";
 export interface SearchFilesQuery {
   query: string;
   kind?: FileKind;
+  mime?: string;
+  modifiedAfter?: Date;
+  modifiedBefore?: Date;
   sort: SearchSort;
   order: SortOrder;
   limit: number;

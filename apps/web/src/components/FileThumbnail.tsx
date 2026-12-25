@@ -8,6 +8,7 @@ import { FileTypeIcon } from "./FileTypeIcon";
 type ThumbItem = Pick<FileEntryDTO, "id" | "kind" | "mimeType" | "name" | "updatedAt">;
 
 const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif", "tif", "tiff"]);
+const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "m4v", "mkv", "avi", "ogv", "mpeg", "mpg", "3gp"]);
 const URL_TTL_MS = 8 * 60 * 1000;
 
 // Cache module-level das URLs (pré-assinadas, válidas ~10 min) por entry+updatedAt.
@@ -16,9 +17,12 @@ const thumbCache = new Map<string, { url: string; expiresAt: number }>();
 function mightHaveThumbnail(item: ThumbItem): boolean {
   if (item.kind !== "FILE") return false;
   const mime = (item.mimeType ?? "").toLowerCase();
-  if (mime.startsWith("image/")) return mime !== "image/svg+xml";
+  if (mime === "image/svg+xml") return false;
+  if (mime.startsWith("image/") || mime.startsWith("video/") || mime === "application/pdf") {
+    return true;
+  }
   const ext = item.name.includes(".") ? item.name.split(".").pop()!.toLowerCase() : "";
-  return IMAGE_EXTENSIONS.has(ext);
+  return IMAGE_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext) || ext === "pdf";
 }
 
 /**

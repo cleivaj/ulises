@@ -168,6 +168,8 @@ export function Explorer() {
   const [searchResults, setSearchResults] = useState<FileEntryDTO[]>([]);
   const [searchTotal, setSearchTotal] = useState(0);
   const [searchKind, setSearchKind] = useState<"" | FileKind>("");
+  const [searchMime, setSearchMime] = useState("");
+  const [searchAge, setSearchAge] = useState("");
   const [searchSort, setSearchSort] = useState<SearchSort>("updatedAt");
   const [searchOrder, setSearchOrder] = useState<SortOrder>("desc");
   const [loading, setLoading] = useState(true);
@@ -204,8 +206,20 @@ export function Explorer() {
   const canUpload = view === "files" && !isSearchMode;
   const contextRef = useRef({ view, folderId, searchQuery });
   contextRef.current = { view, folderId, searchQuery };
-  const filtersRef = useRef({ kind: searchKind, sort: searchSort, order: searchOrder });
-  filtersRef.current = { kind: searchKind, sort: searchSort, order: searchOrder };
+  const filtersRef = useRef({
+    kind: searchKind,
+    mime: searchMime,
+    age: searchAge,
+    sort: searchSort,
+    order: searchOrder,
+  });
+  filtersRef.current = {
+    kind: searchKind,
+    mime: searchMime,
+    age: searchAge,
+    sort: searchSort,
+    order: searchOrder,
+  };
 
   // ---------- data loading ----------
 
@@ -253,7 +267,13 @@ export function Explorer() {
   const executeSearch = useCallback(
     async (
       query: string,
-      filters?: { kind?: "" | FileKind; sort?: SearchSort; order?: SortOrder },
+      filters?: {
+        kind?: "" | FileKind;
+        mime?: string;
+        age?: string;
+        sort?: SearchSort;
+        order?: SortOrder;
+      },
     ) => {
       const trimmed = query.trim();
       if (!trimmed) return;
@@ -265,6 +285,16 @@ export function Explorer() {
         limit: "100",
       });
       if (active.kind) params.set("kind", active.kind);
+      if (active.mime) params.set("mime", active.mime);
+      if (active.age) {
+        const days = Number(active.age);
+        if (Number.isFinite(days) && days > 0) {
+          params.set(
+            "modifiedAfter",
+            new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString(),
+          );
+        }
+      }
       setLoading(true);
       setError(null);
       try {
@@ -291,6 +321,21 @@ export function Explorer() {
     else void loadFolder(contextRef.current.folderId);
   }, [loadFolder, loadTrash]);
 
+  // Busca type-ahead com debounce (400 ms); Enter continua a disparar já.
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed.length === 0) {
+      if (isSearchMode) exitSearch();
+      return;
+    }
+    if (trimmed.length < 2) return;
+    if (isSearchMode && trimmed === searchQuery) return;
+    const timer = window.setTimeout(() => {
+      void executeSearch(trimmed);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, isSearchMode, searchQuery, executeSearch, exitSearch]);
+
   const refreshAfterMutation = useCallback(async () => {
     const ctx = contextRef.current;
     if (ctx.searchQuery !== null) await executeSearch(ctx.searchQuery);
@@ -309,6 +354,8 @@ export function Explorer() {
     setSearchResults([]);
     setSearchTotal(0);
     setSearchKind("");
+    setSearchMime("");
+    setSearchAge("");
     setSearchSort("updatedAt");
     setSearchOrder("desc");
     setPreviewTarget(null);
@@ -378,11 +425,15 @@ export function Explorer() {
 
   const changeSearchFilters = (next: {
     kind?: "" | FileKind;
+    mime?: string;
+    age?: string;
     sort?: SearchSort;
     order?: SortOrder;
   }) => {
     const merged = { ...filtersRef.current, ...next };
     if (next.kind !== undefined) setSearchKind(next.kind);
+    if (next.mime !== undefined) setSearchMime(next.mime);
+    if (next.age !== undefined) setSearchAge(next.age);
     if (next.sort !== undefined) setSearchSort(next.sort);
     if (next.order !== undefined) setSearchOrder(next.order);
     if (isSearchMode && searchQuery) void executeSearch(searchQuery, merged);
@@ -1395,6 +1446,32 @@ export function Explorer() {
                     <option value="">All types</option>
                     <option value="FILE">Files</option>
                     <option value="FOLDER">Folders</option>
+                  </select>
+                  <select
+                    aria-label="Filter by media type"
+                    value={searchMime}
+                    onChange={(event) => changeSearchFilters({ mime: event.target.value })}
+                    className={filterSelectClass}
+                  >
+                    <option value="">Any media</option>
+                    <option value="image/">Images</option>
+                    <option value="video/">Videos</option>
+                    <option value="audio/">Audio</option>
+                    <option value="application/pdf">PDF</option>
+                    <option value="text/">Text</option>
+                    <option value="application/zip">ZIP</option>
+                  </select>
+                  <select
+                    aria-label="Filter by modified date"
+                    value={searchAge}
+                    onChange={(event) => changeSearchFilters({ age: event.target.value })}
+                    className={filterSelectClass}
+                  >
+                    <option value="">Any time</option>
+                    <option value="1">Last 24 hours</option>
+                    <option value="7">Last 7 days</option>
+                    <option value="30">Last 30 days</option>
+                    <option value="90">Last 90 days</option>
                   </select>
                   <select
                     aria-label="Sort by"

@@ -26,9 +26,18 @@ export const ListQuerySchema = z.object({
   parentId: Uuid.optional(),
 });
 
+const IsoDateString = z
+  .string()
+  .min(10)
+  .max(40)
+  .refine((value) => !Number.isNaN(Date.parse(value)), "must be a valid ISO-8601 date");
+
 export const SearchQuerySchema = z.object({
   q: z.string().min(1).max(200),
   kind: z.enum(FILE_KINDS).optional(),
+  mime: z.string().trim().min(1).max(100).optional(),
+  modifiedAfter: IsoDateString.optional(),
+  modifiedBefore: IsoDateString.optional(),
   sort: z.enum(SEARCH_SORTS).optional(),
   order: z.enum(SORT_ORDERS).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),

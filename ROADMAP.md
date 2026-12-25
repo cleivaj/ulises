@@ -22,9 +22,9 @@ Ulises ships in vertical slices: each phase leaves a working client against a re
 - [x] Jest test suite (40 tests), shared tests, end-to-end smoke verification, docs
 - [x] Docker Compose: Postgres 16 + MinIO (community mirror) with bucket bootstrap
 
-## Phase 1 — Everyday cloud (in progress)
+## Phase 1 — Everyday cloud (done)
 
-Shipped in the first Phase 1 milestone:
+Phase 1 is complete. Shipped across milestones:
 
 - [x] **Public share links** — file/folder, expiry or never, optional bcrypt password,
       copy-once link with hashed token, access count, revocation, trashed-entry hiding,
@@ -45,22 +45,28 @@ Shipped in the first Phase 1 milestone:
       modal in the explorer. Remaining: server thumbnails/transcoding worker.
 - [x] **Folder download as streaming ZIP** — authenticated `/files/:id/zip` and public
       shared-folder ZIP via `archiver`; explorer action + blob download.
-- [x] **Search improvements** — kind filter, sort by name/updatedAt/size, asc/desc,
-      offset pagination, `{ items, total, limit, offset }` contract and explorer controls.
-      Remaining: date/mime filters, debounce/type-ahead, Postgres trigram index.
+- [x] **Search improvements** — kind filter, MIME prefix filter (images/video/audio/PDF/
+      text/ZIP), date range (`modifiedAfter`/`modifiedBefore` + explorer “last 24h/7d/30d/
+      90d”), sort by name/updatedAt/size, asc/desc, offset pagination,
+      `{ items, total, limit, offset }`, 400 ms type-ahead debounce (Enter still fires
+      immediately) and `pg_trgm` GIN index on `FileEntry.name`.
 - [x] **PWA polish** — manifest, icons (any/maskable/apple/favicon), production service
       worker with offline app shell and static cache; query-string/API/storage traffic
       never cached.
-- [x] **Rate limiting** — register+login, refresh and public share unlock per IP with
-      `RateLimit-*`/`Retry-After`; unit tested. Upload endpoints (presign/parts/complete/
-      abort) limited to 600/15 min. Remaining: Redis store for multi-instance deployments,
-      broader input-hardening review.
-- [x] **Server-side image thumbnails** — async worker backed by a DB job state on
-      `Blob` (atomic claim, notify + 3s polling, stale-`PROCESSING` recovery, 3 attempts),
-      `sharp` renders 400px WebP with EXIF rotation and no upscaling, presigned
-      `GET /files/:id/thumbnail`, dedupe/version reuse, thumbnail cleanup on permanent
-      delete, explorer row thumbnails with polling/fallback. Remaining: video/PDF
-      thumbnails and a dedicated worker process.
+- [x] **Rate limiting (incl. Redis)** — register+login 60, refresh 120, share unlock 20,
+      uploads 600 and public share routes 2000 per 15 min per IP with `RateLimit-*`/
+      `Retry-After`; `RedisRateLimitStore` (atomic Lua `INCR`+`PEXPIRE`, scoped keys) when
+      `RATE_LIMIT_REDIS_URL` is set (Docker Compose Redis on :6380), with in-memory
+      fallback on Redis errors. Unit tested (memory/Redis/fallback) and live-verified with
+      429 at request 61 against Redis.
+- [x] **Server-side thumbnails (image, PDF, video)** — async worker backed by a DB job
+      state on `Blob` (atomic claim, notify + 3s polling, stale-`PROCESSING` recovery,
+      3 attempts), `sharp` renders 400px WebP with EXIF rotation/no upscaling, PDFs via
+      `pdftoppm` (first page) and videos via `ffmpeg` (bundled static binary by default,
+      frame at 1s with fallback), presigned `GET /files/:id/thumbnail`, dedupe/version
+      reuse, thumbnail cleanup on permanent delete, explorer row thumbnails with
+      polling/fallback. Bounded source sizes (32 MiB image/PDF, 512 MiB video). Verified
+      with render tests and E2E smoke for PDF/video/corrupt media.
 - [x] **Multipart uploads for large files** — files above 8 MiB use S3 multipart (8 MiB
       parts, up to 50 part URLs per presign request, 24h session), server-side `ListParts`
       validation of presence/sizes before `CompleteMultipartUpload`, status endpoint for
@@ -83,15 +89,38 @@ Shipped in the first Phase 1 milestone:
       production build copies the Prisma-generated client into `dist/` so
       `node dist/index.js` / `dist/worker.js` work without ts-node.
 
-Still open in Phase 1:
+- [x] **Security review & hardening** — written in [`SECURITY.md`](./SECURITY.md) with
+      auth/RBAC/tenant/share/storage/rate-limit/input controls, known limitations and a
+      production deployment checklist. Concrete fixes: `400 INVALID_BODY` for malformed
+      JSON, `413 PAYLOAD_TOO_LARGE` for oversized bodies, global public-share route rate
+      limit, `credentials: false` on CORS, `CORS_ORIGINS` allowlist + production warning,
+      security-headers HTTP tests.
+- [x] **Repo smoke suite & CI** — all E2E smoke scripts moved to `scripts/smoke/`
+      (`npm run smoke`, 8 suites incl. media thumbnails, search filters, ~5 MiB ZIP),
+      self-contained fixtures; GitHub Actions CI (`.github/workflows/ci.yml`) starts
+      Postgres + MinIO + Redis, builds `dist/`, applies migrations, runs typecheck, 100
+      unit tests and the full smoke suite with Redis rate limiting enabled.
 
-- [ ] **Media transcoding / video & PDF thumbnails** (queues/interfaces already ready for
-      a heavier worker)
-- [ ] **Remaining hardening**: Redis-backed rate limiting for multi-instance deployments,
-      broader security review
+### Deferred beyond Phase 1 (not blockers; tracked in Phase 2/3)
+
+- **Media transcoding** (adaptive video/audio variants, HLS) — current previews play the
+  stored original when supported by the browser; thumbnails already cover video/PDF.
+- **Folder listing pagination / virtualized lists** for very large directories (API
+  returns all children today).
+- **Multipart polish**: parallel part uploads, cross-reload resume, bucket lifecycle rule
+  provisioning.
+- **PWA offline writes / file cache** beyond the app shell.
+- **Email delivery** (verification, password reset, invitations, share notifications) —
+  waiting for mailbox/provider setup; invite links already work manually.
+- **Search “load more”** in the web UI (backend `offset` already exists) and file-content
+  full-text search.
+- **General workspace audit feed / observability / deployment artifacts** (Dockerfiles,
+  metrics, request IDs) — Phase 3, next up together with hosting.
 
 ## Phase 2 — Sync & desktop
 
+- [ ] **Media transcoding & larger-folder UX**: adaptive video/audio variants (worker),
+      folder listing pagination / load more, upload part parallelism & cross-reload resume
 - [ ] **Desktop app** (Tauri 2) wrapping the same static web bundle with native
       filesystem integration (drag & drop, open-in-place)
 - [ ] **Sync engine** (Rust CLI/daemon): local folder ↔ workspace, delta sync via

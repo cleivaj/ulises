@@ -343,9 +343,10 @@ retention policy.
 Thumbnails are the first asynchronous workload and run through a small worker backed by
 the database itself (no extra infrastructure):
 
-1. On upload completion, `CompleteUploadUseCase` creates image blobs (JPEG/PNG/WebP/GIF/
-   AVIF/TIFF) with `thumbnailStatus = PENDING`, calls `ensureThumbnailPending` for
-   deduplicated blobs still in `NONE`, and calls `IThumbnailNotifier.notify()`.
+1. On upload completion, `CompleteUploadUseCase` creates media blobs (images:
+   JPEG/PNG/WebP/GIF/AVIF/TIFF; PDF; video) with `thumbnailStatus = PENDING`, calls
+   `ensureThumbnailPending` for deduplicated blobs still in `NONE`, and calls
+   `IThumbnailNotifier.notify()`.
 2. `ThumbnailService` (infrastructure) implements `IThumbnailWorker`/`IThumbnailNotifier`;
    `index.ts` calls `start()` at boot and `stop()` on shutdown (disabled with
    `THUMBNAIL_WORKER_ENABLED=false`). The dedicated entrypoint `src/worker.ts`
@@ -356,13 +357,21 @@ the database itself (no extra infrastructure):
    `PROCESSING`) blobs and flips each with a conditional `updateMany` on
    `(id, thumbnailStatus, thumbnailUpdatedAt)`; only rows actually updated are processed,
    so multiple API instances can run workers safely without duplicates.
-4. `processBlob()` downloads the source (`getObjectBytes`, capped at 32 MiB), renders a
-   WebP thumbnail with `sharp` (`rotate()` for EXIF, fit inside 400×400, no upscaling,
-   quality 80), uploads it via `putObject` to
-   `workspaces/<workspaceId>/thumbnails/<blobId>.webp`, and marks the blob `READY` with
-   key/dimensions. Errors increment `thumbnailAttempts`; transient failures go back to
-   `PENDING` for up to 3 attempts, then `FAILED` with `thumbnailError`; unsupported or
-   oversized sources fail immediately.
+4. `processBlob()` dispatches by source kind (`resolveThumbnailSourceKind`):
+   - **image** (≤32 MiB): `getObjectBytes` → `renderThumbnail` (`sharp`, EXIF rotation,
+     fit inside 400×400 without upscaling, WebP quality 80);
+   - **PDF** (≤32 MiB): `getObjectBytes` → `renderPdfThumbnail` (writes a temp file, runs
+     `pdftoppm -png -f 1 -singlefile -scale-to 800`, then `sharp` → WebP);
+   - **video** (≤512 MiB): `getObjectStream` piped to a temp file with a byte limiter →
+     `renderVideoThumbnail` (`ffmpeg`, one frame at second 1 with fallback to the first
+     frame, scaled to ≤800px, then `sharp` → WebP). Temp dirs/files are removed in
+     `finally`. `FFMPEG_PATH`/`PDFTOPPM_PATH` override binaries; video defaults to the
+     static `@ffmpeg-installer/ffmpeg` binary when available, else `ffmpeg` on PATH.
+   - The WebP is uploaded via `putObject` to
+     `workspaces/<workspaceId>/thumbnails/<blobId>.webp`, and the blob becomes `READY`
+     with key/dimensions. Errors increment `thumbnailAttempts`; transient failures go back
+     to `PENDING` for up to 3 attempts, then `FAILED` with `thumbnailError`; unsupported
+     or oversized sources and missing tools fail immediately (`FAILED`).
 5. `GET /files/:id/thumbnail` (tenant-scoped) returns the status plus a presigned inline
    URL when `READY`. The web `FileThumbnail` component caches presigned URLs per
    entry+updatedAt, polls while pending, and falls back to the type icon otherwise.
@@ -370,7 +379,8 @@ the database itself (no extra infrastructure):
    blobs become unreferenced.
 
 Thumbnails live on `Blob`, so content dedupe and versions reuse or regenerate them
-naturally. Video/PDF transcoding is out of scope for this milestone.
+naturally. Media transcoding (re-encoding videos/audio for adaptive playback) remains a
+Phase 2+ topic; previews play the stored original when the browser supports its codec.
 
 ### Dedicated worker, maintenance & hardening
 
@@ -395,17 +405,35 @@ naturally. Video/PDF transcoding is out of scope for this milestone.
 
 ### Search
 
-`GET /files/search` now returns `{ items, total, limit, offset }` and accepts `kind`
-(`FILE|FOLDER`), `sort` (`name|updatedAt|size`), `order` (`asc|desc`), `limit` (max 100) and
-`offset`. The explorer keeps the query while filters/sort change and re-runs the search.
+`GET /files/search` returns `{ items, total, limit, offset }` and accepts `kind`
+(`FILE|FOLDER`), `mime` (prefix, case-insensitive, e.g. `image/`, `application/pdf`),
+`modifiedAfter`/`modifiedBefore` (ISO dates against `updatedAt`), `sort`
+(`name|updatedAt|size`), `order` (`asc|desc`), `limit` (max 100) and `offset`. Migration
+`20261225190000_search_trgm_index` enables `pg_trgm` and adds a GIN trigram index on
+`FileEntry.name` for the `contains`/`ILIKE` search.
+
+The explorer triggers search after a 400 ms debounce (2+ characters) while keeping Enter
+as an immediate search, and offers filters for kind, media prefix, modified time (24h /
+7d / 30d / 90d), sort field and direction. The result subtitle shows totals and whether
+only the first 100 matches are displayed (backend supports `offset` for future “load
+more”).
 
 ### Rate limiting
 
-`createRateLimiter({ windowMs, max })` is an in-memory fixed-window middleware keyed by
-`req.ip` with `RateLimit-*` headers, `Retry-After` and `429 RATE_LIMITED`. Applied to
-register+login (60/15 min), refresh (120/15 min), public share unlock (20/15 min) and
-upload endpoints (600/15 min). It is single-instance only; production multi-instance
-deployments should back it with Redis behind the same middleware contract.
+`createRateLimiter({ windowMs, max, name })` is a fixed-window middleware keyed by
+`req.ip` plus a logical scope, with `RateLimit-*` headers, `Retry-After` and
+`429 RATE_LIMITED`. Applied to register+login (60/15 min), refresh (120/15 min), upload
+endpoints (600/15 min), public share unlock (20/15 min) and all public share routes
+(2000/15 min).
+
+Stores (`RateLimitStore`):
+- `MemoryRateLimitStore` — per-process; used when `RATE_LIMIT_REDIS_URL` is unset (dev,
+  tests) and as the fallback when Redis errors.
+- `RedisRateLimitStore` — single shared ioredis client running an atomic Lua script
+  (`INCR` + `PEXPIRE` on first hit) under keys `ulises:rl:<scope>:<ip>`; suitable for
+  multiple API instances. Errors log a throttled warning and fall back to in-memory
+  counters (availability over strictness). `closeRateLimitStore()` quits Redis on API
+  shutdown. Redis is part of Docker Compose on `localhost:6380`.
 
 ### PWA
 
@@ -467,17 +495,24 @@ Capacitor origins (`capacitor://localhost`, `https://localhost`).
 
 ## Testing
 
-- **API (Jest, 16 suites / 85 tests)**: domain/application tests (path handling, file tree
-  rules, cycle/collision guards, trash restore rules, search use case, folder ZIP helper,
-  ZipService bounded concurrency/cancellation, multipart part-count/part-validation
-  helpers, thumbnail helpers + real `sharp` render tests), RBAC policy, ShareLink entity
-  (expiry, revocation, download flags/limits) + share access token isolation, rate
-  limiter, retention utilities, MaintenanceService purge logic, CORS allowlist parsing,
-  Prisma tenant-extension tests, error envelope/middleware tests, and Supertest HTTP
-  smoke tests. No database required for `npm test`.
+- **API (Jest, 17 suites / 100 tests)**: domain/application tests (path handling, file tree
+  rules, cycle/collision guards, trash restore rules, search use case incl. mime/date
+  filters, folder ZIP helper, ZipService bounded concurrency/cancellation, multipart
+  part-count/part-validation helpers, thumbnail helpers + real `sharp`/`pdftoppm`/`ffmpeg`
+  render tests for images/PDF/video), RBAC policy, ShareLink entity (expiry, revocation,
+  download flags/limits) + share access token isolation, rate limiter (memory + Redis
+  Lua contract + fallback), retention utilities, MaintenanceService purge logic, CORS
+  allowlist parsing, Prisma tenant-extension tests, error envelope (malformed JSON,
+  payload too large) and security headers/middleware tests, and Supertest HTTP smoke
+  tests. No database required for `npm test`.
 - **Shared (`node --test`)**: constants/contract sanity.
-- The full Phase 0 and Phase 1 flows were additionally verified end-to-end against the
-  Docker stack (Postgres + MinIO) with scripted smoke tests and the real browser UI.
+- **E2E smoke**: `scripts/smoke/` (8 suites) run with `npm run smoke` against a live API;
+  CI (`.github/workflows/ci.yml`) boots Postgres + MinIO + Redis, builds `dist/`, starts
+  the compiled API with Redis rate limiting enabled, and runs build, typecheck, unit tests
+  and the full smoke suite.
+- The full Phase 0 and Phase 1 flows were additionally verified end-to-end through the
+  real browser UI (multipart pause/resume/retry, sharing pages, view-only/download limits,
+  thumbnails, search debounce and filters).
 
 ## Known trade-offs / next steps
 
@@ -490,17 +525,21 @@ Capacitor origins (`capacitor://localhost`, `https://localhost`).
   and work for large folders, but the ZIP itself is not resumable and the API still
   proxies its bytes (a presigned server-side archive would need extra storage/worker).
 - Previews are browser-native (image/video/audio/PDF/text); text preview fetches the
-  presigned object directly, so bucket CORS must allow `GET`. Only raster images get
-  server-side thumbnails (≤ 32 MiB source, 400px WebP); video/PDF thumbnails and
-  transcoding remain open. Thumbnails are generated by a DB-backed worker (in-process by
-  default, or as the dedicated `worker.ts` process); the queue lives in Postgres, which
-  suits current scale — heavy media workloads would move to a real queue (Redis/BullMQ)
-  or a separate service (e.g., Rust) behind the same interfaces.
-- Search is a case-insensitive `contains` query over active names; full-text/content
-  search still needs trigram indexes or an external index.
-- Invitations return a link; transactional email delivery belongs to Phase 3.
-- Rate limiting is in-process (single instance); upload endpoints are covered, but
-  multi-instance deployments need a shared store (Redis).
+  presigned object directly, so bucket CORS must allow `GET`. Thumbnails cover raster
+  images (≤32 MiB), PDFs (≤32 MiB, first page via `pdftoppm`) and video (≤512 MiB, frame
+  via `ffmpeg`), rendered to 400px WebP; **media transcoding** (e.g., H.264/WebM variants,
+  HLS) is not implemented and remains a heavier Phase 2+ workload. Thumbnails are
+  generated by a DB-backed worker (in-process by default, or the dedicated `worker.ts`
+  process); the queue lives in Postgres, which suits current scale — heavy media workloads
+  would move to a real queue (Redis/BullMQ) or a separate service (e.g., Rust) behind the
+  same interfaces.
+- Search uses a case-insensitive `contains` query over active names backed by a GIN
+  trigram index; it does not search file contents and returns at most 100 rows per page
+  (the web UI does not yet implement “load more” even though `offset` exists).
+- Invitations return a link; transactional email delivery is deferred until a mailbox /
+  email provider exists (Phase 3).
+- Rate limiting supports Redis for multiple API instances; when Redis is unavailable it
+  fails open to in-memory counters. Fixed-window semantics (not sliding-window).
 - Share audit logs are purged by `MaintenanceService` after `AUDIT_RETENTION_DAYS`
   (default 90 days) and only cover share events (no general workspace activity feed yet;
   the purge is delete-only, no archival).

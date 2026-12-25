@@ -6,16 +6,29 @@ import type {
   SortOrder,
 } from "@ulises/shared";
 import { TOKENS } from "../../../../shared/container/tokens";
+import { BadRequestError } from "../../../../shared/errors/http.errors";
 import { IFileEntryRepository } from "../../domain/repositories/IFileEntry.repository";
 import { toSearchResultsResponse } from "../dtos/Filesystem.dto";
 
 export interface SearchFilesDTO {
   query: string;
   kind?: FileKind;
+  mime?: string;
+  modifiedAfter?: string;
+  modifiedBefore?: string;
   sort?: SearchSort;
   order?: SortOrder;
   limit?: number;
   offset?: number;
+}
+
+function parseDateFilter(value: string | undefined, field: string): Date | undefined {
+  if (!value) return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new BadRequestError(`${field} must be a valid ISO-8601 date`);
+  }
+  return date;
 }
 
 @injectable()
@@ -36,9 +49,16 @@ export class SearchFilesUseCase {
       return toSearchResultsResponse([], 0, limit, offset);
     }
 
+    const modifiedAfter = parseDateFilter(dto.modifiedAfter, "modifiedAfter");
+    const modifiedBefore = parseDateFilter(dto.modifiedBefore, "modifiedBefore");
+    const mime = dto.mime?.trim().toLowerCase() || undefined;
+
     const { items, total } = await this.fileRepository.searchActive({
       query,
       kind: dto.kind,
+      mime,
+      modifiedAfter,
+      modifiedBefore,
       sort,
       order,
       limit,

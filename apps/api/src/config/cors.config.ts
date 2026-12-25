@@ -34,5 +34,7 @@ export const corsMiddleware = cors({
     "RateLimit-Remaining",
     "RateLimit-Reset",
   ],
-  credentials: true,
+  // A autenticação usa Bearer tokens (não cookies), por isso não expomos
+  // credenciais cross-origin. Ativar apenas se no futuro houver cookies.
+  credentials: false,
 });

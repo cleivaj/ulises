@@ -25,7 +25,7 @@ import {
 } from "../../domain/errors/Filesystem.errors";
 import { toFileEntryResponse } from "../dtos/Filesystem.dto";
 import { validateMultipartParts } from "../multipart.helper";
-import { isThumbnailableImage } from "../thumbnail.helper";
+import { isThumbnailableMedia } from "../thumbnail.helper";
 
 export interface CompleteUploadDTO {
   uploadId: string;
@@ -126,7 +126,7 @@ export class CompleteUploadUseCase {
             session.mimeType,
             session.storageKey,
             new Date(),
-            isThumbnailableImage(session.mimeType) ? "PENDING" : "NONE",
+            isThumbnailableMedia(session.mimeType) ? "PENDING" : "NONE",
           ),
         ));
       committedBlobId = blob.id;
@@ -196,7 +196,7 @@ export class CompleteUploadUseCase {
 
     // Imagens: acorda o worker de thumbnails (o blob já ficou PENDING na BD;
     // dedupe de um blob NONE também passa a PENDING).
-    if (committedBlobId && isThumbnailableImage(session.mimeType)) {
+    if (committedBlobId && isThumbnailableMedia(session.mimeType)) {
       await this.blobRepository
         .ensureThumbnailPending(committedBlobId)
         .catch(() => undefined);

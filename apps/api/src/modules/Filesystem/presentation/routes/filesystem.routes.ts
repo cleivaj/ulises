@@ -30,7 +30,11 @@ router.use(authenticate, requireWorkspace);
 
 // Uploads (presign/partes/complete/abort): limite generoso por IP para travar
 // abuso sem perturbar uploads multipart (que pedem partes em lotes de 50).
-const uploadLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 600 });
+const uploadLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 600,
+  name: "upload",
+});
 
 // Rotas literais antes das rotas com /:id.
 router.get("/", validateQuery(ListQuerySchema), controller.list);

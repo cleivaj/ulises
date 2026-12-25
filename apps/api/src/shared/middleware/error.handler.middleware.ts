@@ -31,7 +31,9 @@ export type DomainErrorCode =
   | "SHARE_ACCESS_DENIED"
   | "SHARE_DOWNLOAD_DISABLED"
   | "SHARE_DOWNLOAD_LIMIT_REACHED"
-  | "RATE_LIMITED";
+  | "RATE_LIMITED"
+  | "INVALID_BODY"
+  | "PAYLOAD_TOO_LARGE";
 
 export class DomainError extends Error {
   constructor(
@@ -44,12 +46,36 @@ export class DomainError extends Error {
   }
 }
 
+type BodyParserError = Error & { type?: string; status?: number };
+
 export const errorHandler = (
   error: Error,
   _req: Request,
   res: Response,
   _next: NextFunction,
 ): void => {
+  // Erros do express.json (body-parser) não são DomainError: mapear para
+  // envelopes 400/413 em vez de 500 genérico.
+  const parserError = error as BodyParserError;
+  if (parserError?.type === "entity.parse.failed") {
+    logger.warn("Invalid JSON body", { type: "HTTP", status: 400 });
+    res.status(400).json({
+      message: "Invalid JSON body",
+      errorCode: "INVALID_BODY",
+      ok: false,
+    });
+    return;
+  }
+  if (parserError?.type === "entity.too.large") {
+    logger.warn("Request body too large", { type: "HTTP", status: 413 });
+    res.status(413).json({
+      message: "Request body is too large",
+      errorCode: "PAYLOAD_TOO_LARGE",
+      ok: false,
+    });
+    return;
+  }
+
   const isDomain = error instanceof DomainError;
   const statusCode = isDomain ? error.statusCode : 500;
 

@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-smoke:
+    name: Build, unit tests & E2E smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install media tools (thumbnails) and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg poppler-utils unzip
+
+      - name: Start infrastructure (Postgres, MinIO, Redis)
+        run: docker compose up -d postgres minio minio-init redis
+
+      - name: Wait for infrastructure
+        run: |
+          for i in $(seq 1 45); do
+            pg=$(docker inspect --format '{{.State.Health.Status}}' ulises-postgres 2>/dev/null || echo starting)
+            minio=$(docker inspect --format '{{.State.Health.Status}}' ulises-minio 2>/dev/null || echo starting)
+            redis=$(docker inspect --format '{{.State.Health.Status}}' ulises-redis 2>/dev/null || echo starting)
+            init=$(docker inspect --format '{{.State.Status}}:{{.State.ExitCode}}' ulises-minio-init 2>/dev/null || echo missing)
+            if [ "$pg" = "healthy" ] && [ "$minio" = "healthy" ] && [ "$redis" = "healthy" ] && [ "$init" = "exited:0" ]; then
+              echo "infrastructure ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs
+          exit 1
+
+      - name: Prepare env files
+        run: |
+          cp apps/api/.env.example apps/api/.env
+          cp apps/web/.env.example apps/web/.env.local
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (shared + API + static web)
+        run: npm run build
+
+      - name: Apply database migrations
+        run: npm run db:deploy -w @ulises/api
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Start API (with worker + Redis rate limiting)
+        run: |
+          (cd apps/api && RATE_LIMIT_REDIS_URL=redis://localhost:6380 nohup node dist/index.js > /tmp/ulises-api.log 2>&1 &)
+          for i in $(seq 1 45); do
+            if curl -fsS http://localhost:3001/api/v1/health >/dev/null 2>&1; then
+              echo "API ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ulises-api.log || true
+          exit 1
+
+      - name: E2E smoke suite (Postgres + MinIO + Redis + worker)
+        run: npm run smoke
+
+      - name: API logs on failure
+        if: failure()
+        run: tail -n 150 /tmp/ulises-api.log || true

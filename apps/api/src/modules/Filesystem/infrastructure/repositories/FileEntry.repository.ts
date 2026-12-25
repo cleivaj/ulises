@@ -96,6 +96,17 @@ export class FileEntryRepository implements IFileEntryRepository {
       deletedAt: null,
       name: { contains: params.query, mode: "insensitive" as const },
       ...(params.kind ? { kind: params.kind } : {}),
+      ...(params.mime
+        ? { mimeType: { startsWith: params.mime, mode: "insensitive" as const } }
+        : {}),
+      ...(params.modifiedAfter || params.modifiedBefore
+        ? {
+            updatedAt: {
+              ...(params.modifiedAfter ? { gte: params.modifiedAfter } : {}),
+              ...(params.modifiedBefore ? { lte: params.modifiedBefore } : {}),
+            },
+          }
+        : {}),
     };
     const sortField =
       params.sort === "name" ? "name" : params.sort === "size" ? "size" : "updatedAt";
