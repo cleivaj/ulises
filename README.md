@@ -16,9 +16,9 @@ workspace settings/quota, public share links (expiry, optional password, file or
 browsing, view-only links, download limits, access activity log, ZIP of shared folders),
 inline previews (image, video, audio, PDF, text),
 streaming ZIP of folders, richer search (type filter, sort, pagination), S3 **multipart
-uploads** with pause/resume/retry/cancel for files above 8 MiB, upload rate limiting and
-an installable PWA with an offline app shell. See [ARCHITECTURE.md](./ARCHITECTURE.md)
-and [ROADMAP.md](./ROADMAP.md).
+uploads** with pause/resume/retry/cancel for files above 8 MiB, **async image thumbnails**
+with a DB-backed worker, upload rate limiting and an installable PWA with an offline app
+shell. See [ARCHITECTURE.md](./ARCHITECTURE.md) and [ROADMAP.md](./ROADMAP.md).
 
 ## Monorepo layout
 
@@ -40,7 +40,8 @@ ulises/
 
 - **Runtime**: Node.js 22+ (developed on Node 26), npm workspaces (no pnpm required)
 - **API**: Express 5, TypeScript 6, `tsyringe` DI, Zod 4 validation, Prisma 7 (`prisma-client-js`
-  + `@prisma/adapter-pg`), PostgreSQL 16, AWS SDK v3 (S3-compatible), `archiver` (streaming ZIP)
+  + `@prisma/adapter-pg`), PostgreSQL 16, AWS SDK v3 (S3-compatible), `archiver` (streaming
+  ZIP), `sharp` (thumbnail generation)
 - **Web**: Next.js 16 App Router (`output: "export"`), React 19, Tailwind CSS 4, `lucide-react`
 - **Mobile**: Capacitor 9 (Android/iOS) reusing the same web bundle
 - **Storage**: Cloudflare R2 (S3 API) in production; MinIO locally
@@ -94,6 +95,7 @@ Open http://localhost:3000, create an account and start uploading. The API healt
 | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | S3 credentials / R2 API token |
 | `STORAGE_FORCE_PATH_STYLE` | `true` for MinIO, `false` for R2 |
 | `FRONT_URL` | Public web origin used to build invite and share links (e.g. `http://localhost:3000` or `https://app.example.com`). CORS reflects the request origin. |
+| `THUMBNAIL_WORKER_ENABLED` | Optional (`true` by default). Set to `false` to disable the in-process thumbnail worker on an API instance. The DB claim is atomic, so multiple API instances can run the worker safely. |
 
 ### `apps/web/.env.local`
 
@@ -160,6 +162,32 @@ lifecycle rule aborting incomplete multipart uploads after ~1 day is recommended
 clean up sessions abandoned forever. Part uploads do not require exposing the `ETag`
 header, so the R2 CORS policy above is sufficient as-is.
 
+### Async image thumbnails
+
+Uploads of raster images (`image/jpeg`, `image/png`, `image/webp`, `image/gif`,
+`image/avif`, `image/tiff`) trigger a background thumbnail job; the upload response is
+never blocked by image processing.
+
+- State lives on `Blob`: `thumbnailStatus` (`NONE → PENDING → PROCESSING → READY | FAILED`),
+  `thumbnailKey`, dimensions, attempts and last error. Existing image blobs were backfilled
+  to `PENDING` by the migration.
+- The worker runs in-process with the API (`THUMBNAIL_WORKER_ENABLED`, default on). On
+  completion the use case marks the blob `PENDING` and wakes the worker; a 3-second poll
+  picks up pending jobs and reclaims `PROCESSING` jobs stuck for more than 5 minutes (e.g.,
+  after a crash). Claims use a conditional `updateMany`, so multiple API instances never
+  process the same blob twice.
+- Processing downloads the source (up to 32 MiB), applies EXIF rotation, fits it inside a
+  400×400 box without upscaling, encodes WebP (quality 80) with `sharp`, uploads it to
+  `workspaces/<workspaceId>/thumbnails/<blobId>.webp` and stores dimensions on the blob.
+  Transient failures retry up to 3 attempts, then become `FAILED` with the error recorded;
+  unsupported or oversized sources fail immediately.
+- `GET /files/:id/thumbnail` returns the state and, when `READY`, a short-lived presigned
+  inline URL. Thumbnails belong to the **blob**, so deduplicated uploads and new versions
+  reuse or regenerate them; permanent blob deletion removes the thumbnail object too.
+- The web explorer shows the thumbnail in the file row (`FileThumbnail` component), polls
+  briefly while `PENDING`/`PROCESSING`, and falls back to the file-type icon for non-images,
+  failures or expired URLs. `.env.example` documents `THUMBNAIL_WORKER_ENABLED`.
+
 ## API overview (all routes under `/api/v1`)
 
 Responses use the envelope `{ message, payload }` on success and
@@ -201,6 +229,7 @@ Responses use the envelope `{ message, payload }` on success and
 | `POST` | `/files/upload/complete` | Bearer + workspace | Single: verifies size. Multipart: validates parts, completes the S3 upload, then verifies size and applies optional SHA-256 dedupe; commits entry/version |
 | `GET` | `/files/:id/download` | Bearer + workspace | Presigned download URL (attachment disposition) |
 | `GET` | `/files/:id/preview` | Bearer + workspace | Presigned **inline** URL for previews (image/video/audio/PDF/text) |
+| `GET` | `/files/:id/thumbnail` | Bearer + workspace | `{ status, url, width, height }`: `url` is a presigned inline WebP when `status` is `READY`; otherwise `PENDING`/`PROCESSING`/`FAILED`/`NONE` |
 | `GET` | `/files/:id/zip` | Bearer + workspace | Streams a ZIP of an active folder subtree (`Folder/…` paths) |
 | `GET` | `/files/:id/versions` | Bearer + workspace | Version history with blob metadata |
 | `POST` | `/files/:id/shares` | Bearer + workspace | Creates a public share link (`{ expiresInHours?: number \| null, password?: string, allowDownload?: boolean, maxDownloads?: number \| null }`; default 7 days, downloads allowed and unlimited; file links must allow downloads); token/url returned once |
@@ -282,19 +311,23 @@ npm run typecheck                 # tsc --noEmit for API and web
 npm run build                     # full production build (shared + API + static web)
 ```
 
-Jest (11 suites, 65 tests) covers domain utilities, RBAC policy, share-link entity
+Jest (12 suites, 71 tests) covers domain utilities, RBAC policy, share-link entity
 (expiry, revocation, download flags/limits) and share access tokens, rate limiting,
-multipart upload validation helpers, folder ZIP helpers, search use case, tenant scoping
-logic, error envelope and HTTP smoke routes without a database. The full flows were also
-verified end-to-end against the local Docker stack with scripted HTTP tests and the real
-browser UI: Phase 0 (register → workspace → folders → presign → PUT to MinIO → complete →
-download → versions → trash/restore/permanent delete → refresh rotation) and Phase 1
-(invite → accept → RBAC → workspace settings → preview → search filters/sorting → folder
-ZIP → public file/folder shares with password, expiry, revocation and subtree isolation →
-share view-only mode, download limits and audit events → PWA install/offline shell → S3
-multipart uploads: out-of-order parts, missing-part rejection and retry, new version,
-dedupe, abort, cross-tenant isolation, browser pause/resume and retry after a simulated
-storage outage).
+multipart upload validation helpers, thumbnail helpers + real `sharp` render tests
+(resize/aspect ratio/no-upscale/corrupt input), folder ZIP helpers, search use case,
+tenant scoping logic, error envelope and HTTP smoke routes without a database. The full
+flows were also verified end-to-end against the local Docker stack with scripted HTTP
+tests and the real browser UI: Phase 0 (register → workspace → folders → presign → PUT to
+MinIO → complete → download → versions → trash/restore/permanent delete → refresh
+rotation) and Phase 1 (invite → accept → RBAC → workspace settings → preview → search
+filters/sorting → folder ZIP → public file/folder shares with password, expiry,
+revocation and subtree isolation → share view-only mode, download limits and audit events
+→ PWA install/offline shell → S3 multipart uploads: out-of-order parts, missing-part
+rejection and retry, new version, dedupe, abort, cross-tenant isolation, browser
+pause/resume and retry after a simulated storage outage → async thumbnails: 400×200 and
+320×400 WebP output, no upscaling, corrupt image → FAILED after bounded retries, dedupe
+reuse, new version, trash/restore, non-images stay NONE, browser row thumbnail after
+upload).
 
 ## Design decisions at a glance
 

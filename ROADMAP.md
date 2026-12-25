@@ -55,6 +55,12 @@ Shipped in the first Phase 1 milestone:
       `RateLimit-*`/`Retry-After`; unit tested. Upload endpoints (presign/parts/complete/
       abort) limited to 600/15 min. Remaining: Redis store for multi-instance deployments,
       broader input-hardening review.
+- [x] **Server-side image thumbnails** — async worker backed by a DB job state on
+      `Blob` (atomic claim, notify + 3s polling, stale-`PROCESSING` recovery, 3 attempts),
+      `sharp` renders 400px WebP with EXIF rotation and no upscaling, presigned
+      `GET /files/:id/thumbnail`, dedupe/version reuse, thumbnail cleanup on permanent
+      delete, explorer row thumbnails with polling/fallback. Remaining: video/PDF
+      thumbnails and a dedicated worker process.
 - [x] **Multipart uploads for large files** — files above 8 MiB use S3 multipart (8 MiB
       parts, up to 50 part URLs per presign request, 24h session), server-side `ListParts`
       validation of presence/sizes before `CompleteMultipartUpload`, status endpoint for
@@ -68,8 +74,9 @@ Shipped in the first Phase 1 milestone:
 
 Still open in Phase 1:
 
-- [ ] **Server-side thumbnails** and media transcoding (worker + queue — first real async
-      workload)
+- [ ] **Media transcoding / video thumbnails** and extraction of a dedicated worker
+      entrypoint (the thumbnail worker currently shares the API process; queue state is
+      already persisted in Postgres)
 - [ ] **Remaining hardening**: Redis rate-limit store, zip stream concurrency cap,
       audit-log retention/purge policy, broader security review
 

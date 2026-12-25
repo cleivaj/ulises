@@ -59,7 +59,7 @@ import {
   type UploadSessionStatusDTO,
 } from "@ulises/shared";
 import { useAuth } from "./AuthProvider";
-import { FileTypeIcon } from "./FileTypeIcon";
+import { FileThumbnail } from "./FileThumbnail";
 import { FolderPicker } from "./FolderPicker";
 import { MembersModal } from "./MembersModal";
 import { PreviewModal } from "./PreviewModal";
@@ -982,8 +982,8 @@ export function Explorer() {
           disabled={isTrashView}
           className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none disabled:cursor-default"
         >
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100/80">
-            <FileTypeIcon item={item} size={20} />
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100/80">
+            <FileThumbnail item={item} iconSize={20} thumbSize={36} />
           </span>
           <span className="min-w-0">
             <span className="block truncate text-sm font-medium text-slate-800">
