@@ -11,12 +11,13 @@ multi-tenant product from day one.
 
 Phase 0 delivered the vertical slice (accounts, workspaces, virtual file tree, presigned
 uploads/downloads, versions, trash/restore, web UI + Capacitor shell). **Phase 1 adds
-collaboration and sharing**: workspace members, roles and invitations, workspace
-settings/quota, public share links (expiry, optional password, file or folder browsing,
-ZIP of shared folders), inline previews (image, video, audio, PDF, text), streaming ZIP
-of folders, richer search (type filter, sort, pagination) and an installable PWA with an
-offline app shell. See [ARCHITECTURE.md](./ARCHITECTURE.md) and
-[ROADMAP.md](./ROADMAP.md).
+collaboration, sharing and large-file uploads**: workspace members, roles and invitations,
+workspace settings/quota, public share links (expiry, optional password, file or folder
+browsing, ZIP of shared folders), inline previews (image, video, audio, PDF, text),
+streaming ZIP of folders, richer search (type filter, sort, pagination), S3 **multipart
+uploads** with pause/resume/retry/cancel for files above 8 MiB, upload rate limiting and
+an installable PWA with an offline app shell. See [ARCHITECTURE.md](./ARCHITECTURE.md)
+and [ROADMAP.md](./ROADMAP.md).
 
 ## Monorepo layout
 
@@ -133,6 +134,31 @@ Uploads go **directly from client to storage** (no file bytes pass through the A
 API only issues short-lived presigned URLs (15 min upload / 10 min download) and verifies
 the object with `HeadObject` on completion.
 
+### Multipart uploads (files above 8 MiB)
+
+`POST /files/upload/presign` returns `mode: "MULTIPART"` for files larger than
+`MULTIPART_THRESHOLD_BYTES` (8 MiB): no single URL is returned; instead the response
+carries `partSize` (8 MiB), `totalParts` and a 24-hour session. The client then:
+
+1. requests part URLs in batches with `POST /files/upload/:uploadId/parts/presign`
+   (`{ partNumbers: [1..50] }` — URLs are valid for 15 minutes and can be re-requested);
+2. `PUT`s each part (`file.slice(offset, offset + partSize)`) directly to storage — the
+   client never needs to read ETags: the API lists the uploaded parts with S3 `ListParts`;
+3. checks progress/resume state with `GET /files/upload/:uploadId` (`uploadedParts`);
+4. calls `POST /files/upload/complete` when all parts are uploaded. The server validates
+   that every part exists, that all parts except the last are exactly 8 MiB and that the
+   last has the remaining bytes, completes the S3 multipart upload, verifies the final
+   `HeadObject` size and commits the blob/entry/version inside a transaction;
+5. may abort with `DELETE /files/upload/:uploadId`, which aborts the storage multipart
+   upload and cancels the session.
+
+The web explorer implements this flow with per-file progress, **Pause / Resume**, **Retry**
+(reconciling already-uploaded parts from the server) and **Cancel**, and automatically
+retries parts through the session after transient storage/network failures. A bucket
+lifecycle rule aborting incomplete multipart uploads after ~1 day is recommended on R2 to
+clean up sessions abandoned forever. Part uploads do not require exposing the `ETag`
+header, so the R2 CORS policy above is sufficient as-is.
+
 ## API overview (all routes under `/api/v1`)
 
 Responses use the envelope `{ message, payload }` on success and
@@ -167,8 +193,11 @@ Responses use the envelope `{ message, payload }` on success and
 | `DELETE` | `/files/:id` | Bearer + workspace | Moves item + active subtree to trash |
 | `POST` | `/files/:id/restore` | Bearer + workspace | Restores same-timestamp subtree; orphaned roots go to workspace root |
 | `DELETE` | `/files/:id/permanent` | Bearer + workspace | Permanently deletes a trashed subtree and unreferenced blobs |
-| `POST` | `/files/upload/presign` | Bearer + workspace | New file upload **or** new version when `fileId` is provided |
-| `POST` | `/files/upload/complete` | Bearer + workspace | Verifies object size, optional SHA-256 dedupe, commits entry/version |
+| `POST` | `/files/upload/presign` | Bearer + workspace | New file upload **or** new version when `fileId` is provided; returns `mode` (`SINGLE` with one presigned PUT, or `MULTIPART` with `partSize`/`totalParts` and a 24h session) |
+| `POST` | `/files/upload/:uploadId/parts/presign` | Bearer + workspace | Multipart: presigned PUT URLs for 1–50 `partNumbers` (15 min each) |
+| `GET` | `/files/upload/:uploadId` | Bearer + workspace | Multipart session status + `uploadedParts` (for resume/retry) |
+| `DELETE` | `/files/upload/:uploadId` | Bearer + workspace | Cancels a pending upload and aborts the storage multipart upload |
+| `POST` | `/files/upload/complete` | Bearer + workspace | Single: verifies size. Multipart: validates parts, completes the S3 upload, then verifies size and applies optional SHA-256 dedupe; commits entry/version |
 | `GET` | `/files/:id/download` | Bearer + workspace | Presigned download URL (attachment disposition) |
 | `GET` | `/files/:id/preview` | Bearer + workspace | Presigned **inline** URL for previews (image/video/audio/PDF/text) |
 | `GET` | `/files/:id/zip` | Bearer + workspace | Streams a ZIP of an active folder subtree (`Folder/…` paths) |
@@ -186,8 +215,9 @@ Invitation tokens and share-link tokens are stored only as SHA-256 hashes. Publi
 access is scoped to the shared subtree: folder listings and downloads reject any entry
 outside the shared folder, and shares of trashed entries or expired/revoked links return
 `404 SHARE_NOT_FOUND`. Auth endpoints are rate-limited per IP (60 requests / 15 min for
-register+login, 120 for refresh) and share unlock is limited to 20 attempts / 15 min;
-responses include `RateLimit-*` headers and `429 RATE_LIMITED` with `Retry-After`.
+register+login, 120 for refresh), share unlock to 20 attempts / 15 min and upload
+endpoints (presign/parts/complete/abort) to 600 requests / 15 min; responses include
+`RateLimit-*` headers and `429 RATE_LIMITED` with `Retry-After`.
 
 **Workspace context** is required on `/files/*`: send `X-Workspace-Id: <uuid>` (or use
 `/workspaces/:workspaceId/...` / `?workspaceId=`). Requests without a valid membership get
@@ -238,15 +268,18 @@ npm run typecheck                 # tsc --noEmit for API and web
 npm run build                     # full production build (shared + API + static web)
 ```
 
-Jest (10 suites, 57 tests) covers domain utilities, RBAC policy, share-link entity and
-share access tokens, rate limiting, folder ZIP helpers, search use case, tenant scoping
-logic, error envelope and HTTP smoke routes without a database. The full flows were also
-verified end-to-end against the local Docker stack with scripted HTTP tests and the real
-browser UI: Phase 0 (register → workspace → folders → presign → PUT to MinIO → complete →
-download → versions → trash/restore/permanent delete → refresh rotation) and Phase 1
-(invite → accept → RBAC → workspace settings → preview → search filters/sorting → folder
-ZIP → public file/folder shares with password, expiry, revocation and subtree isolation →
-PWA install/offline shell).
+Jest (11 suites, 64 tests) covers domain utilities, RBAC policy, share-link entity and
+share access tokens, rate limiting, multipart upload validation helpers, folder ZIP
+helpers, search use case, tenant scoping logic, error envelope and HTTP smoke routes
+without a database. The full flows were also verified end-to-end against the local Docker
+stack with scripted HTTP tests and the real browser UI: Phase 0 (register → workspace →
+folders → presign → PUT to MinIO → complete → download → versions → trash/restore/
+permanent delete → refresh rotation) and Phase 1 (invite → accept → RBAC → workspace
+settings → preview → search filters/sorting → folder ZIP → public file/folder shares with
+password, expiry, revocation and subtree isolation → PWA install/offline shell → S3
+multipart uploads: out-of-order parts, missing-part rejection and retry, new version,
+dedupe, abort, cross-tenant isolation, browser pause/resume and retry after a simulated
+storage outage).
 
 ## Design decisions at a glance
 

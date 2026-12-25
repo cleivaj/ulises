@@ -223,7 +223,7 @@ export async function downloadFromApi(path: string, fallbackName: string): Promi
 export function putToPresignedUrl(
   url: string,
   headers: Record<string, string>,
-  file: File,
+  body: Blob,
   onProgress?: (fraction: number) => void,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -241,7 +241,7 @@ export function putToPresignedUrl(
     };
     xhr.onerror = () => reject(new Error("Network error while uploading to storage"));
     xhr.onabort = () => reject(new Error("Upload cancelled"));
-    xhr.send(file);
+    xhr.send(body);
   });
 }
 

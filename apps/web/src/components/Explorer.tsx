@@ -29,7 +29,9 @@ import {
   Loader2,
   LogOut,
   Menu,
+  Pause,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -47,11 +49,14 @@ import {
   type FileEntryDTO,
   type FileKind,
   type FolderListingDTO,
+  type PresignUploadPartsResponseDTO,
   type PresignUploadResponseDTO,
   type SearchResultsDTO,
   type SearchSort,
   type SortOrder,
   type StorageUsageDTO,
+  type UploadMode,
+  type UploadSessionStatusDTO,
 } from "@ulises/shared";
 import { useAuth } from "./AuthProvider";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -62,6 +67,7 @@ import { PromptModal } from "./PromptModal";
 import { ShareModal } from "./ShareModal";
 import { VersionsModal } from "./VersionsModal";
 import {
+  ApiError,
   apiFetch,
   downloadFromApi,
   getErrorMessage,
@@ -78,12 +84,57 @@ import {
 
 type View = "files" | "trash";
 
+type UploadTaskStatus = "uploading" | "paused" | "done" | "error";
+
 interface UploadTask {
   id: string;
   name: string;
   progress: number;
-  status: "uploading" | "done" | "error";
+  status: UploadTaskStatus;
+  mode?: UploadMode;
+  isVersion?: boolean;
   error?: string;
+}
+
+interface UploadControl {
+  paused: boolean;
+  cancelled: boolean;
+  uploadedParts: Set<number>;
+}
+
+interface UploadTarget {
+  parentId: string | null;
+  targetFileId?: string;
+  mimeType?: string | null;
+}
+
+interface RetryableUpload {
+  file: File;
+  target: UploadTarget;
+}
+
+interface ActiveUploadSession {
+  uploadId: string;
+  mode: UploadMode;
+  partSize: number | null;
+  totalParts: number | null;
+}
+
+class UploadCancelledError extends Error {
+  constructor() {
+    super("Upload cancelled");
+    this.name = "UploadCancelledError";
+  }
+}
+
+const uploadSleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+async function waitWhilePaused(control: UploadControl): Promise<void> {
+  while (control.paused) {
+    if (control.cancelled) throw new UploadCancelledError();
+    await uploadSleep(150);
+  }
+  if (control.cancelled) throw new UploadCancelledError();
 }
 
 const sideNavBase =
@@ -145,6 +196,9 @@ export function Explorer() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const versionInputRef = useRef<HTMLInputElement>(null);
   const versionTargetRef = useRef<FileEntryDTO | null>(null);
+  const uploadControlsRef = useRef<Map<string, UploadControl>>(new Map());
+  const uploadSessionsRef = useRef<Map<string, ActiveUploadSession>>(new Map());
+  const uploadRetryRef = useRef<Map<string, RetryableUpload>>(new Map());
 
   const isSearchMode = searchQuery !== null;
   const canUpload = view === "files" && !isSearchMode;
@@ -262,6 +316,13 @@ export function Explorer() {
     setItems([]);
     setTrashItems([]);
     setBreadcrumbs([{ id: null, name: "My files" }]);
+    for (const control of uploadControlsRef.current.values()) {
+      control.cancelled = true;
+      control.paused = false;
+    }
+    uploadControlsRef.current.clear();
+    uploadSessionsRef.current.clear();
+    uploadRetryRef.current.clear();
     setUploads([]);
     setError(null);
     setUsage(null);
@@ -270,7 +331,9 @@ export function Explorer() {
   }, [activeWorkspaceId, loadFolder, loadUsage]);
 
   // Aviso ao sair com uploads em curso.
-  const hasActiveUploads = uploads.some((task) => task.status === "uploading");
+  const hasActiveUploads = uploads.some(
+    (task) => task.status === "uploading" || task.status === "paused",
+  );
   useEffect(() => {
     if (!hasActiveUploads) return;
     const handler = (event: BeforeUnloadEvent) => {
@@ -452,11 +515,217 @@ export function Explorer() {
   };
 
   const removeUpload = (id: string) => {
+    uploadControlsRef.current.delete(id);
+    uploadSessionsRef.current.delete(id);
+    uploadRetryRef.current.delete(id);
     setUploads((prev) => prev.filter((task) => task.id !== id));
+  };
+
+  const dismissUpload = (id: string) => {
+    const session = uploadSessionsRef.current.get(id);
+    if (session) {
+      // Sessão pendente (ex.: upload falhado): abortar no storage.
+      apiFetch(`/files/upload/${session.uploadId}`, { method: "DELETE" }).catch(() => undefined);
+    }
+    removeUpload(id);
   };
 
   const autoRemoveUpload = (id: string) => {
     window.setTimeout(() => removeUpload(id), 3500);
+  };
+
+  const ensureControl = (taskId: string): UploadControl => {
+    let control = uploadControlsRef.current.get(taskId);
+    if (!control) {
+      control = { paused: false, cancelled: false, uploadedParts: new Set<number>() };
+      uploadControlsRef.current.set(taskId, control);
+    }
+    return control;
+  };
+
+  const abortUploadSession = (uploadId: string) => {
+    apiFetch(`/files/upload/${uploadId}`, { method: "DELETE" }).catch(() => undefined);
+  };
+
+  /**
+   * Executa (ou retoma) um upload: PUT único para ficheiros pequenos, S3
+   * multipart com partes de 8 MiB para ficheiros grandes. Em erro a sessão
+   * fica guardada para retry; num multipart o retry reconcilia as partes já
+   * aceites pelo servidor através de GET /files/upload/:id.
+   */
+  const runUploadTask = async (
+    taskId: string,
+    file: File,
+    target: UploadTarget,
+  ): Promise<void> => {
+    const control = ensureControl(taskId);
+    uploadRetryRef.current.set(taskId, { file, target });
+    patchUpload(taskId, { status: "uploading", error: undefined });
+
+    let session = uploadSessionsRef.current.get(taskId);
+
+    try {
+      if (file.size <= 0) throw new Error("Empty files are not supported");
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        throw new Error(
+          `File exceeds the maximum allowed size (${formatBytes(MAX_FILE_SIZE_BYTES)})`,
+        );
+      }
+
+      // Retry de um upload single: descarta a sessão antiga e cria outra.
+      if (session?.mode === "SINGLE") {
+        abortUploadSession(session.uploadId);
+        uploadSessionsRef.current.delete(taskId);
+        session = undefined;
+        control.uploadedParts.clear();
+      }
+
+      let createdFresh = false;
+      if (!session) {
+        const presign = await apiFetch<PresignUploadResponseDTO>("/files/upload/presign", {
+          method: "POST",
+          body: target.targetFileId
+            ? {
+                fileId: target.targetFileId,
+                name: file.name,
+                mimeType: target.mimeType || file.type || "application/octet-stream",
+                size: file.size,
+              }
+            : {
+                name: file.name,
+                mimeType: file.type || "application/octet-stream",
+                size: file.size,
+                parentId: target.parentId,
+              },
+        });
+        session = {
+          uploadId: presign.uploadId,
+          mode: presign.mode,
+          partSize: presign.partSize,
+          totalParts: presign.totalParts,
+        };
+        uploadSessionsRef.current.set(taskId, session);
+        createdFresh = true;
+        control.uploadedParts.clear();
+        patchUpload(taskId, { mode: presign.mode });
+
+        if (presign.mode === "SINGLE") {
+          if (!presign.uploadUrl) throw new Error("Storage did not return an upload URL");
+          await putToPresignedUrl(
+            presign.uploadUrl,
+            presign.headers,
+            file,
+            (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
+          );
+          patchUpload(taskId, { progress: 0.97 });
+        }
+      }
+
+      if (session.mode === "MULTIPART") {
+        const { partSize, totalParts } = session;
+        if (!partSize || !totalParts) throw new Error("Invalid multipart upload session");
+
+        await waitWhilePaused(control);
+
+        if (!createdFresh) {
+          // Retomada (retry): perguntar ao servidor que partes já tem.
+          try {
+            const status = await apiFetch<UploadSessionStatusDTO>(
+              `/files/upload/${session.uploadId}`,
+            );
+            if (status.status === "COMPLETED") {
+              uploadControlsRef.current.delete(taskId);
+              uploadSessionsRef.current.delete(taskId);
+              uploadRetryRef.current.delete(taskId);
+              patchUpload(taskId, { progress: 1, status: "done" });
+              await refreshAfterMutation();
+              autoRemoveUpload(taskId);
+              return;
+            }
+            if (status.status === "CANCELLED") throw new Error("Upload was cancelled");
+            status.uploadedParts.forEach((partNumber) =>
+              control.uploadedParts.add(partNumber),
+            );
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 404) {
+              // Sessão expirada/desconhecida no servidor: recomeçar do zero.
+              uploadSessionsRef.current.delete(taskId);
+              control.uploadedParts.clear();
+              await runUploadTask(taskId, file, target);
+              return;
+            }
+            throw err;
+          }
+        }
+
+        const missing: number[] = [];
+        for (let n = 1; n <= totalParts; n++) {
+          if (!control.uploadedParts.has(n)) missing.push(n);
+        }
+        const uploadedBytes = (): number => {
+          let total = 0;
+          for (const n of control.uploadedParts) {
+            total += n < totalParts ? partSize : file.size - (totalParts - 1) * partSize;
+          }
+          return total;
+        };
+
+        const BATCH = 10;
+        for (let i = 0; i < missing.length; i += BATCH) {
+          await waitWhilePaused(control);
+          const partNumbers = missing.slice(i, i + BATCH);
+          const presigned = await apiFetch<PresignUploadPartsResponseDTO>(
+            `/files/upload/${session.uploadId}/parts/presign`,
+            { method: "POST", body: { partNumbers } },
+          );
+
+          for (const part of presigned.parts) {
+            await waitWhilePaused(control);
+            const start = (part.partNumber - 1) * partSize;
+            const end = Math.min(start + partSize, file.size);
+            const slice = file.slice(start, end);
+            await putToPresignedUrl(part.url, part.headers, slice, (fraction) =>
+              patchUpload(taskId, {
+                progress: Math.min(
+                  0.95,
+                  (uploadedBytes() + fraction * slice.size) / file.size,
+                ),
+              }),
+            );
+            control.uploadedParts.add(part.partNumber);
+            patchUpload(taskId, {
+              progress: Math.min(0.95, uploadedBytes() / file.size),
+            });
+          }
+        }
+        patchUpload(taskId, { progress: 0.97 });
+      }
+
+      await waitWhilePaused(control);
+
+      const sha256 = await sha256OfFile(file);
+      await apiFetch<FileEntryDTO>("/files/upload/complete", {
+        method: "POST",
+        body: { uploadId: session.uploadId, ...(sha256 ? { sha256 } : {}) },
+      });
+
+      uploadControlsRef.current.delete(taskId);
+      uploadSessionsRef.current.delete(taskId);
+      uploadRetryRef.current.delete(taskId);
+      patchUpload(taskId, { progress: 1, status: "done" });
+      await refreshAfterMutation();
+      autoRemoveUpload(taskId);
+    } catch (err) {
+      if (err instanceof UploadCancelledError) {
+        if (session) abortUploadSession(session.uploadId);
+        uploadControlsRef.current.delete(taskId);
+        uploadSessionsRef.current.delete(taskId);
+        uploadRetryRef.current.delete(taskId);
+        setUploads((prev) => prev.filter((task) => task.id !== taskId));
+        return;
+      }
+      patchUpload(taskId, { status: "error", error: getErrorMessage(err) });
+    }
   };
 
   const handleUpload = async (fileList: FileList | File[]) => {
@@ -482,99 +751,56 @@ export function Explorer() {
     ]);
 
     for (const { taskId, file } of pending) {
-      try {
-        if (file.size <= 0) throw new Error("Empty files are not supported");
-        if (file.size > MAX_FILE_SIZE_BYTES) {
-          throw new Error(
-            `File exceeds the maximum allowed size (${formatBytes(MAX_FILE_SIZE_BYTES)})`,
-          );
-        }
-
-        const presign = await apiFetch<PresignUploadResponseDTO>(
-          "/files/upload/presign",
-          {
-            method: "POST",
-            body: {
-              name: file.name,
-              mimeType: file.type || "application/octet-stream",
-              size: file.size,
-              parentId: targetParentId,
-            },
-          },
-        );
-
-        await putToPresignedUrl(
-          presign.uploadUrl,
-          presign.headers,
-          file,
-          (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
-        );
-        patchUpload(taskId, { progress: 0.97 });
-
-        const sha256 = await sha256OfFile(file);
-        await apiFetch<FileEntryDTO>("/files/upload/complete", {
-          method: "POST",
-          body: { uploadId: presign.uploadId, ...(sha256 ? { sha256 } : {}) },
-        });
-
-        patchUpload(taskId, { progress: 1, status: "done" });
-        await refreshAfterMutation();
-        autoRemoveUpload(taskId);
-      } catch (err) {
-        patchUpload(taskId, { status: "error", error: getErrorMessage(err) });
-      }
+      if (uploadControlsRef.current.get(taskId)?.cancelled) continue;
+      await runUploadTask(taskId, file, { parentId: targetParentId });
     }
   };
 
-  const handleNewVersion = async (file: File, target: FileEntryDTO) => {
+  const handleNewVersion = (file: File, target: FileEntryDTO) => {
     const taskId = localId();
     const taskName = `${target.name} (new version)`;
     setUploads((prev) => [
       ...prev,
-      { id: taskId, name: taskName, progress: 0, status: "uploading" },
+      { id: taskId, name: taskName, progress: 0, status: "uploading", isVersion: true },
     ]);
+    void runUploadTask(taskId, file, {
+      parentId: target.parentId,
+      targetFileId: target.id,
+      mimeType: target.mimeType,
+    });
+  };
 
-    try {
-      if (file.size <= 0) throw new Error("Empty files are not supported");
-      if (file.size > MAX_FILE_SIZE_BYTES) {
-        throw new Error(
-          `File exceeds the maximum allowed size (${formatBytes(MAX_FILE_SIZE_BYTES)})`,
-        );
-      }
+  const pauseUpload = (taskId: string) => {
+    const control = uploadControlsRef.current.get(taskId);
+    if (!control) return;
+    control.paused = true;
+    patchUpload(taskId, { status: "paused" });
+  };
 
-      const presign = await apiFetch<PresignUploadResponseDTO>(
-        "/files/upload/presign",
-        {
-          method: "POST",
-          body: {
-            fileId: target.id,
-            name: target.name,
-            mimeType: file.type || target.mimeType || "application/octet-stream",
-            size: file.size,
-          },
-        },
-      );
+  const resumeUpload = (taskId: string) => {
+    const control = uploadControlsRef.current.get(taskId);
+    if (!control) return;
+    control.paused = false;
+    patchUpload(taskId, { status: "uploading" });
+  };
 
-      await putToPresignedUrl(
-        presign.uploadUrl,
-        presign.headers,
-        file,
-        (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
-      );
-      patchUpload(taskId, { progress: 0.97 });
-
-      const sha256 = await sha256OfFile(file);
-      await apiFetch<FileEntryDTO>("/files/upload/complete", {
-        method: "POST",
-        body: { uploadId: presign.uploadId, ...(sha256 ? { sha256 } : {}) },
-      });
-
-      patchUpload(taskId, { progress: 1, status: "done" });
-      await refreshAfterMutation();
-      autoRemoveUpload(taskId);
-    } catch (err) {
-      patchUpload(taskId, { status: "error", error: getErrorMessage(err) });
+  const cancelUpload = (taskId: string) => {
+    const control = uploadControlsRef.current.get(taskId);
+    if (!control) {
+      removeUpload(taskId);
+      return;
     }
+    control.cancelled = true;
+    control.paused = false;
+  };
+
+  const retryUpload = (taskId: string) => {
+    const retry = uploadRetryRef.current.get(taskId);
+    if (!retry) return;
+    const control = ensureControl(taskId);
+    control.paused = false;
+    control.cancelled = false;
+    void runUploadTask(taskId, retry.file, retry.target);
   };
 
   const requestNewVersion = (target: FileEntryDTO) => {
@@ -1256,48 +1482,120 @@ export function Explorer() {
               Transfers
             </p>
             <span className="text-[11px] text-slate-400">
-              {uploads.filter((task) => task.status === "uploading").length} active
+              {
+                uploads.filter(
+                  (task) => task.status === "uploading" || task.status === "paused",
+                ).length
+              }{" "}
+              active
             </span>
           </div>
-          <ul className="max-h-56 space-y-1.5 overflow-y-auto">
-            {uploads.map((task) => (
-              <li key={task.id} className="rounded-xl bg-slate-50 px-3 py-2">
-                <div className="flex items-center gap-2">
-                  {task.status === "uploading" ? (
-                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-500" />
-                  ) : task.status === "done" ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700">
-                    {task.name}
-                  </span>
-                  {task.status !== "uploading" && (
-                    <button
-                      type="button"
-                      aria-label="Dismiss upload"
-                      onClick={() => removeUpload(task.id)}
-                      className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-600"
+          <ul className="max-h-64 space-y-1.5 overflow-y-auto">
+            {uploads.map((task) => {
+              const isMultipart = task.mode === "MULTIPART";
+              const active = task.status === "uploading" || task.status === "paused";
+              return (
+                <li key={task.id} className="rounded-xl bg-slate-50 px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    {task.status === "uploading" ? (
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-500" />
+                    ) : task.status === "paused" ? (
+                      <Pause className="h-4 w-4 shrink-0 text-amber-500" />
+                    ) : task.status === "done" ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                    )}
+                    <span
+                      className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700"
+                      title={task.name}
                     >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-                {task.status === "uploading" ? (
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
-                    <div
-                      className="h-full rounded-full bg-indigo-500 transition-all"
-                      style={{ width: `${Math.round(task.progress * 100)}%` }}
-                    />
+                      {task.name}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {task.status === "uploading" && isMultipart && (
+                        <button
+                          type="button"
+                          aria-label="Pause upload"
+                          title="Pause upload"
+                          onClick={() => pauseUpload(task.id)}
+                          className="rounded p-1 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700"
+                        >
+                          <Pause className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {task.status === "paused" && (
+                        <button
+                          type="button"
+                          aria-label="Resume upload"
+                          title="Resume upload"
+                          onClick={() => resumeUpload(task.id)}
+                          className="rounded p-1 text-slate-500 transition hover:bg-slate-200 hover:text-slate-800"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {task.status === "error" && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label="Retry upload"
+                            title="Retry upload"
+                            onClick={() => retryUpload(task.id)}
+                            className="rounded p-1 text-slate-500 transition hover:bg-slate-200 hover:text-slate-800"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Dismiss upload"
+                            title="Dismiss upload"
+                            onClick={() => dismissUpload(task.id)}
+                            className="rounded p-1 text-slate-400 transition hover:bg-slate-200 hover:text-slate-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
+                      {active && isMultipart && (
+                        <button
+                          type="button"
+                          aria-label="Cancel upload"
+                          title="Cancel upload"
+                          onClick={() => cancelUpload(task.id)}
+                          className="rounded p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                ) : task.status === "error" ? (
-                  <p className="mt-1 break-words text-[11px] text-rose-600">{task.error}</p>
-                ) : (
-                  <p className="mt-1 text-[11px] text-emerald-600">Uploaded</p>
-                )}
-              </li>
-            ))}
+                  {active ? (
+                    <>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            task.status === "paused" ? "bg-amber-400" : "bg-indigo-500"
+                          }`}
+                          style={{ width: `${Math.round(task.progress * 100)}%` }}
+                        />
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        {task.status === "paused" ? "Paused" : "Uploading"}
+                        {isMultipart ? " · multipart" : ""} ·{" "}
+                        {Math.round(task.progress * 100)}%
+                      </p>
+                    </>
+                  ) : task.status === "error" ? (
+                    <p className="mt-1 break-words text-[11px] text-rose-600">{task.error}</p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-emerald-600">
+                      Uploaded{isMultipart ? " · multipart" : ""}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

@@ -162,8 +162,14 @@ Key rules:
   delete). Presign checks projected usage before issuing an upload URL.
 - **Permanent delete** removes the trashed subtree and deletes blobs that are no longer
   referenced by any `FileEntry` or `FileVersion`, first in storage then in the database.
-- **Upload sessions** expire after 15 minutes; completion verifies the object exists via
-  `HeadObject` and checks its real size matches the declared size.
+- **Upload sessions** are `SINGLE` (one presigned PUT, expires after 15 minutes) or
+  `MULTIPART` for files above 8 MiB (S3 multipart upload: `multipartUploadId`, 8 MiB
+  `partSize`, `totalParts`, 24-hour expiry). Completion verifies the object exists via
+  `HeadObject` and checks its real size matches the declared size. Parts are tracked by
+  the storage service (`ListParts`), not in the database: the API validates every part's
+  presence and size before calling `CompleteMultipartUpload`. A failed completion leaves
+  the session pending so the client can upload missing parts and retry; abort cancels the
+  session and aborts the storage multipart upload.
 - **Share links** are active while `revokedAt` is null and `expiresAt` is in the future
   (or null). A share hides automatically when its entry is trashed and works again after
   restore; deleting the entry cascades the shares. Access count/last access are updated on
@@ -195,6 +201,42 @@ Client                          Olimpo API                       Storage (R2/Min
 `fileId` on `/files/upload/presign` switches the flow to "new version of this file".
 The `PUT` is signed with the client-declared `Content-Type`; the browser must send the
 headers returned by the presign response verbatim.
+
+### Multipart uploads (large files)
+
+```
+Client                              Olimpo API                    Storage (R2/MinIO)
+  │ POST /files/upload/presign        │                                 │
+  │ {name,mimeType,size,parentId}     │ size > 8 MiB -> MULTIPART       │
+  │──────────────────────────────────>│ CreateMultipartUpload           │
+  │<──── {uploadId, mode, partSize, totalParts, expiresAt}              │
+  │ POST /files/upload/:id/parts/presign {partNumbers:[1..50]}         │
+  │──────────────────────────────────>│ presign UploadPart URLs         │
+  │<──── [{partNumber, url, headers}] │                                 │
+  │ PUT part 1, part 2, ... (file.slice)                                │
+  │───────────────────────────────────────────────────────────────────>│
+  │ GET /files/upload/:id (optional: resume)                            │
+  │<──── {status, uploadedParts:[...]}                                  │
+  │ POST /files/upload/complete {uploadId, sha256?}                     │
+  │──────────────────────────────────>│ ListParts + validate count/sizes│
+  │                                   │ CompleteMultipartUpload         │
+  │                                   │ HeadObject + commit blob/entry/version
+  │<──── FileEntryDTO                 │                                 │
+```
+
+- The client never handles ETags: the server lists parts with S3 `ListParts`, which
+  validates presence and sizes (every part except the last must equal `partSize`; the
+  last must equal the remainder). This keeps storage CORS minimal (no `ETag` exposure).
+- Part URLs are short-lived (15 min) and requested in batches of up to 50; the multipart
+  session itself lives 24 hours. `DELETE /files/upload/:uploadId` aborts the storage
+  multipart upload and marks the session `CANCELLED`.
+- The web explorer uploads parts sequentially in batches of 10 presigned URLs, computes
+  progress from uploaded parts, supports Pause/Resume, Cancel (aborts the session) and
+  Retry. On retry it reconciles `uploadedParts` with `GET /files/upload/:uploadId` and
+  continues from the missing parts; if the session has expired/disappeared it starts a new
+  one. Transient storage failures surface as an error task with Retry.
+- Orphaned multipart uploads (tab closed forever) rely on an object-storage lifecycle rule
+  (recommended: abort incomplete multipart uploads after 1 day).
 
 ### Download
 
@@ -273,9 +315,9 @@ out of the service-worker cache (query-string navigations are never cached).
 
 `createRateLimiter({ windowMs, max })` is an in-memory fixed-window middleware keyed by
 `req.ip` with `RateLimit-*` headers, `Retry-After` and `429 RATE_LIMITED`. Applied to
-register+login (60/15 min), refresh (120/15 min) and public share unlock (20/15 min). It is
-single-instance only; production multi-instance deployments should back it with Redis
-behind the same middleware contract.
+register+login (60/15 min), refresh (120/15 min), public share unlock (20/15 min) and
+upload endpoints (600/15 min). It is single-instance only; production multi-instance
+deployments should back it with Redis behind the same middleware contract.
 
 ### PWA
 
@@ -337,20 +379,23 @@ Capacitor origins (`capacitor://localhost`, `https://localhost`).
 
 ## Testing
 
-- **API (Jest, 10 suites / 57 tests)**: domain/application tests (path handling, file tree
-  rules, cycle/collision guards, trash restore rules, search use case, folder ZIP helper),
-  RBAC policy, ShareLink entity + share access token isolation, rate limiter, Prisma
-  tenant-extension tests, error envelope/middleware tests, and Supertest HTTP smoke tests.
-  No database required for `npm test`.
+- **API (Jest, 11 suites / 64 tests)**: domain/application tests (path handling, file tree
+  rules, cycle/collision guards, trash restore rules, search use case, folder ZIP helper,
+  multipart part-count/part-validation helpers), RBAC policy, ShareLink entity + share
+  access token isolation, rate limiter, Prisma tenant-extension tests, error
+  envelope/middleware tests, and Supertest HTTP smoke tests. No database required for
+  `npm test`.
 - **Shared (`node --test`)**: constants/contract sanity.
 - The full Phase 0 and Phase 1 flows were additionally verified end-to-end against the
   Docker stack (Postgres + MinIO) with scripted smoke tests and the real browser UI.
 
 ## Known trade-offs / next steps
 
-- Presigned URLs are used for single-object uploads (no multipart, no resumable uploads);
-  `MAX_FILE_SIZE_BYTES` caps single files. Multipart/resumable uploads remain a Phase 1
-  follow-up.
+- Small files use one presigned PUT; large files (> 8 MiB) use S3 multipart with 8 MiB
+  parts up to `MAX_FILE_SIZE_BYTES` (5 GiB). The client uploads parts sequentially; resume
+  works within the browser session (including after transient failures) but a full page
+  reload loses the local `File` handle. Abandoned multipart uploads need a bucket lifecycle
+  rule to be aborted automatically.
 - ZIP streams open one storage stream per file up-front; large folders should move to a
   bounded queue and/or multipart zip later.
 - Previews are browser-native (no server thumbnails/transcoding yet); text preview fetches

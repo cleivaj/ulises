@@ -45,19 +45,28 @@ Shipped in the first Phase 1 milestone:
       worker with offline app shell and static cache; query-string/API/storage traffic
       never cached.
 - [x] **Rate limiting** — register+login, refresh and public share unlock per IP with
-      `RateLimit-*`/`Retry-After`; unit tested. Remaining: upload endpoints, Redis store
-      for multi-instance deployments, broader input-hardening review.
+      `RateLimit-*`/`Retry-After`; unit tested. Upload endpoints (presign/parts/complete/
+      abort) limited to 600/15 min. Remaining: Redis store for multi-instance deployments,
+      broader input-hardening review.
+- [x] **Multipart uploads for large files** — files above 8 MiB use S3 multipart (8 MiB
+      parts, up to 50 part URLs per presign request, 24h session), server-side `ListParts`
+      validation of presence/sizes before `CompleteMultipartUpload`, status endpoint for
+      resume, abort endpoint, new versions and optional SHA-256 dedupe. Web explorer:
+      pause/resume, cancel, retry with reconciliation of uploaded parts, progress and
+      transient-failure recovery. Verified with scripted tests (out-of-order parts,
+      missing part, abort, dedupe, cross-tenant isolation) and browser pause/resume/retry
+      after a storage outage.
+      Remaining: part-level parallelism, cross-reload resume (File System Access API /
+      desktop), bucket lifecycle rule for orphaned multipart uploads (documented).
 
 Still open in Phase 1:
 
-- [ ] **Multipart / resumable uploads** (S3 multipart + client chunking) and upload pause/
-      retry; raise `MAX_FILE_SIZE_BYTES`
 - [ ] **Server-side thumbnails** and media transcoding (worker + queue — first real async
       workload)
 - [ ] **Share-link hardening**: per-link download limits, audit trail, optional allow-download
       toggle
-- [ ] **Remaining hardening**: rate limits on upload/presign, security headers review,
-      zip stream concurrency cap
+- [ ] **Remaining hardening**: Redis rate-limit store, zip stream concurrency cap, broader
+      security review
 
 ## Phase 2 — Sync & desktop
 
