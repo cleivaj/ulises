@@ -23,6 +23,7 @@ import {
   UploadSessionNotFoundError,
 } from "../../domain/errors/Filesystem.errors";
 import { toFileEntryResponse } from "../dtos/Filesystem.dto";
+import { validateMultipartParts } from "../multipart.helper";
 
 export interface CompleteUploadDTO {
   uploadId: string;
@@ -63,6 +64,31 @@ export class CompleteUploadUseCase {
         throw new BadRequestError("sha256 must be a 64-character hexadecimal string");
       }
       sha256 = dto.sha256.toLowerCase();
+    }
+
+    // Multipart: valida as partes presentes no storage e só então as junta
+    // num único objeto. Se faltar alguma parte a sessão fica PENDING e o
+    // cliente pode subir as partes em falta e repetir o complete.
+    if (session.isMultipart()) {
+      const multipartUploadId = session.multipartUploadId;
+      if (!multipartUploadId || !session.partSize || !session.totalParts) {
+        throw new UploadIncompleteError("Multipart upload is missing part metadata");
+      }
+      const storedParts = await this.storage.listMultipartParts(
+        session.storageKey,
+        multipartUploadId,
+      );
+      const validation = validateMultipartParts(storedParts, {
+        totalParts: session.totalParts,
+        partSize: session.partSize,
+        totalSize: session.size,
+      });
+      if (!validation.ok) throw new UploadIncompleteError(validation.message);
+      await this.storage.completeMultipartUpload(
+        session.storageKey,
+        multipartUploadId,
+        validation.parts,
+      );
     }
 
     const objectInfo = await this.storage.head(session.storageKey);

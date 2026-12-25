@@ -135,19 +135,24 @@ model FileVersion {
 }
 
 model UploadSession {
-  id          String    @id @default(uuid())
-  workspaceId String
-  userId      String
-  fileId      String?
-  parentId    String?
-  name        String
-  mimeType    String
-  size        BigInt
-  storageKey  String
-  status      String    @default("PENDING")
-  createdAt   DateTime  @default(now())
-  expiresAt   DateTime
-  completedAt DateTime?
+  id                String    @id @default(uuid())
+  workspaceId       String
+  userId            String
+  fileId            String?
+  parentId          String?
+  name              String
+  mimeType          String
+  size              BigInt
+  storageKey        String
+  status            String    @default("PENDING")
+  createdAt         DateTime  @default(now())
+  expiresAt         DateTime
+  completedAt       DateTime?
+  /// "SINGLE" (PUT único) ou "MULTIPART" (S3 multipart upload).
+  uploadMode        String    @default("SINGLE")
+  multipartUploadId String?
+  partSize          BigInt?
+  totalParts        Int?
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 

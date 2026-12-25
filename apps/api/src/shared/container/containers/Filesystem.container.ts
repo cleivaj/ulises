@@ -17,6 +17,9 @@ import { TrashEntryUseCase } from "../../../modules/Filesystem/application/useCa
 import { RestoreEntryUseCase } from "../../../modules/Filesystem/application/useCases/RestoreEntry.useCase";
 import { DeleteEntryPermanentlyUseCase } from "../../../modules/Filesystem/application/useCases/DeleteEntryPermanently.useCase";
 import { PresignUploadUseCase } from "../../../modules/Filesystem/application/useCases/PresignUpload.useCase";
+import { PresignUploadPartsUseCase } from "../../../modules/Filesystem/application/useCases/PresignUploadParts.useCase";
+import { GetUploadStatusUseCase } from "../../../modules/Filesystem/application/useCases/GetUploadStatus.useCase";
+import { AbortUploadUseCase } from "../../../modules/Filesystem/application/useCases/AbortUpload.useCase";
 import { CompleteUploadUseCase } from "../../../modules/Filesystem/application/useCases/CompleteUpload.useCase";
 import { GetDownloadUrlUseCase } from "../../../modules/Filesystem/application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../../modules/Filesystem/application/useCases/ListFileVersions.useCase";
@@ -71,6 +74,15 @@ export function setupFilesystemContainer(): void {
     DeleteEntryPermanentlyUseCase,
   );
   container.register(FILESYSTEM_TOKENS.PresignUploadUseCase, PresignUploadUseCase);
+  container.register(
+    FILESYSTEM_TOKENS.PresignUploadPartsUseCase,
+    PresignUploadPartsUseCase,
+  );
+  container.register(
+    FILESYSTEM_TOKENS.GetUploadStatusUseCase,
+    GetUploadStatusUseCase,
+  );
+  container.register(FILESYSTEM_TOKENS.AbortUploadUseCase, AbortUploadUseCase);
   container.register(FILESYSTEM_TOKENS.CompleteUploadUseCase, CompleteUploadUseCase);
   container.register(
     FILESYSTEM_TOKENS.GetDownloadUrlUseCase,

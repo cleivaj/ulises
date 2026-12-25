@@ -1,20 +1,29 @@
 import { injectable } from "tsyringe";
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListPartsCommand,
   PutObjectCommand,
   S3Client,
+  UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { Readable } from "node:stream";
 import { DOWNLOAD_URL_TTL_SECONDS, UPLOAD_URL_TTL_SECONDS } from "@ulises/shared";
 import {
+  CompletedMultipartPart,
   IStorageService,
+  MultipartUploadInfo,
   PresignedDownloadUrl,
   PresignedUploadUrl,
+  StoredMultipartPart,
   StoredObjectInfo,
 } from "../../domain/services/IStorage.service";
+import { UploadIncompleteError } from "../../domain/errors/Filesystem.errors";
 
 /**
  * Driver S3-compatible (Cloudflare R2 em produção, MinIO em desenvolvimento).
@@ -116,6 +125,128 @@ export class S3StorageService implements IStorageService {
       throw error;
     }
   }
+
+  // ---------- Multipart upload ----------
+
+  async createMultipartUpload(key: string, mimeType: string): Promise<MultipartUploadInfo> {
+    const result = await this.client.send(
+      new CreateMultipartUploadCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ContentType: mimeType,
+      }),
+    );
+    if (!result.UploadId) {
+      throw new Error("Storage did not return a multipart upload id");
+    }
+    return { uploadId: result.UploadId };
+  }
+
+  async createMultipartPartUrl(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+  ): Promise<PresignedUploadUrl> {
+    const command = new UploadPartCommand({
+      Bucket: this.bucket,
+      Key: key,
+      UploadId: uploadId,
+      PartNumber: partNumber,
+    });
+    const url = await getSignedUrl(this.client, command, {
+      expiresIn: UPLOAD_URL_TTL_SECONDS,
+    });
+    return { url, method: "PUT", headers: {}, expiresIn: UPLOAD_URL_TTL_SECONDS };
+  }
+
+  async listMultipartParts(key: string, uploadId: string): Promise<StoredMultipartPart[]> {
+    const parts: StoredMultipartPart[] = [];
+    let marker: string | undefined;
+    try {
+      // Paginação (S3 devolve no máximo 1000 partes por chamada).
+      for (;;) {
+        const result = await this.client.send(
+          new ListPartsCommand({
+            Bucket: this.bucket,
+            Key: key,
+            UploadId: uploadId,
+            PartNumberMarker: marker,
+          }),
+        );
+        for (const part of result.Parts ?? []) {
+          if (part.PartNumber === undefined || part.Size === undefined) continue;
+          parts.push({
+            partNumber: part.PartNumber,
+            etag: part.ETag ?? "",
+            size: Number(part.Size),
+          });
+        }
+        if (!result.IsTruncated || !result.NextPartNumberMarker) break;
+        marker = result.NextPartNumberMarker;
+      }
+    } catch (error) {
+      if (isNoSuchUpload(error)) {
+        throw new UploadIncompleteError(
+          "Multipart upload not found in storage. Start a new upload.",
+        );
+      }
+      throw error;
+    }
+    return parts.sort((a, b) => a.partNumber - b.partNumber);
+  }
+
+  async completeMultipartUpload(
+    key: string,
+    uploadId: string,
+    parts: CompletedMultipartPart[],
+  ): Promise<void> {
+    try {
+      await this.client.send(
+        new CompleteMultipartUploadCommand({
+          Bucket: this.bucket,
+          Key: key,
+          UploadId: uploadId,
+          MultipartUpload: {
+            Parts: parts
+              .slice()
+              .sort((a, b) => a.partNumber - b.partNumber)
+              .map((part) => ({ PartNumber: part.partNumber, ETag: part.etag })),
+          },
+        }),
+      );
+    } catch (error) {
+      if (isNoSuchUpload(error)) {
+        throw new UploadIncompleteError(
+          "Multipart upload not found in storage. Start a new upload.",
+        );
+      }
+      throw error;
+    }
+  }
+
+  async abortMultipartUpload(key: string, uploadId: string): Promise<void> {
+    try {
+      await this.client.send(
+        new AbortMultipartUploadCommand({
+          Bucket: this.bucket,
+          Key: key,
+          UploadId: uploadId,
+        }),
+      );
+    } catch (error) {
+      if (isNoSuchUpload(error) || isNotFound(error)) return;
+      throw error;
+    }
+  }
+}
+
+function isNoSuchUpload(error: unknown): boolean {
+  const err = error as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
+  return (
+    err?.name === "NoSuchUpload" ||
+    err?.Code === "NoSuchUpload" ||
+    err?.$metadata?.httpStatusCode === 404
+  );
 }
 
 function isNotFound(error: unknown): boolean {

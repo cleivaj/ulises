@@ -1,4 +1,11 @@
-import type { FileKind, SearchSort, SortOrder, WorkspaceRole } from "./constants";
+import type {
+  FileKind,
+  SearchSort,
+  SortOrder,
+  UploadMode,
+  UploadStatus,
+  WorkspaceRole,
+} from "./constants";
 
 /** Envelope de sucesso da API: { message, payload }. */
 export interface ApiEnvelope<T> {
@@ -146,9 +153,49 @@ export interface PresignUploadInputDTO {
 
 export interface PresignUploadResponseDTO {
   uploadId: string;
-  uploadUrl: string;
+  /** SINGLE: um único PUT para `uploadUrl`. MULTIPART: pedir URLs por parte. */
+  mode: UploadMode;
+  /** Presente apenas em modo SINGLE. */
+  uploadUrl: string | null;
   method: "PUT";
   headers: Record<string, string>;
+  /** Expiração da sessão de upload (24h em multipart, 15 min em single). */
+  expiresAt: string;
+  /** Tamanho de cada parte (exceto a última) em modo MULTIPART. */
+  partSize: number | null;
+  totalParts: number | null;
+}
+
+export interface PresignUploadPartsInputDTO {
+  partNumbers: number[];
+}
+
+export interface PresignedUploadPartDTO {
+  partNumber: number;
+  url: string;
+  method: "PUT";
+  headers: Record<string, string>;
+}
+
+export interface PresignUploadPartsResponseDTO {
+  uploadId: string;
+  parts: PresignedUploadPartDTO[];
+  /** TTL dos URLs das partes (segundos). */
+  urlExpiresIn: number;
+  /** Expiração da sessão multipart. */
+  expiresAt: string;
+}
+
+export interface UploadSessionStatusDTO {
+  uploadId: string;
+  mode: UploadMode;
+  status: UploadStatus;
+  name: string;
+  size: number;
+  partSize: number | null;
+  totalParts: number | null;
+  /** Partes já presentes no storage (ordenadas). */
+  uploadedParts: number[];
   expiresAt: string;
 }
 

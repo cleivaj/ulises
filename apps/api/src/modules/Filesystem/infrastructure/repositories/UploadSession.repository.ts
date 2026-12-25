@@ -1,5 +1,5 @@
 import { injectable } from "tsyringe";
-import type { UploadStatus } from "@ulises/shared";
+import type { UploadMode, UploadStatus } from "@ulises/shared";
 import { IUploadSessionRepository } from "../../domain/repositories/IUploadSession.repository";
 import { UploadSession } from "../../domain/entities/UploadSession.entity";
 import { prisma } from "../../../../lib/prisma";
@@ -23,6 +23,10 @@ export class UploadSessionRepository implements IUploadSessionRepository {
         createdAt: session.createdAt,
         expiresAt: session.expiresAt,
         completedAt: session.completedAt,
+        uploadMode: session.uploadMode,
+        multipartUploadId: session.multipartUploadId,
+        partSize: session.partSize === null ? null : BigInt(session.partSize),
+        totalParts: session.totalParts,
       },
     });
     return this.toDomain(created);
@@ -59,6 +63,10 @@ export class UploadSessionRepository implements IUploadSessionRepository {
       data.createdAt,
       data.expiresAt,
       data.completedAt,
+      data.uploadMode as UploadMode,
+      data.multipartUploadId,
+      data.partSize === null ? null : Number(data.partSize),
+      data.totalParts,
     );
   }
 }

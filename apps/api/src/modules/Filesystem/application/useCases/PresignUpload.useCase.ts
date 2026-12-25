@@ -2,6 +2,8 @@ import { inject, injectable } from "tsyringe";
 import { randomUUID } from "node:crypto";
 import {
   MAX_FILE_SIZE_BYTES,
+  MULTIPART_PART_SIZE_BYTES,
+  MULTIPART_SESSION_TTL_SECONDS,
   UPLOAD_URL_TTL_SECONDS,
   type PresignUploadResponseDTO,
 } from "@ulises/shared";
@@ -23,6 +25,11 @@ import {
   QuotaExceededError,
 } from "../../domain/errors/Filesystem.errors";
 import { toPresignResponse } from "../dtos/Filesystem.dto";
+import {
+  computeMultipartPartCount,
+  isMultipartPartCountSupported,
+  resolveUploadMode,
+} from "../multipart.helper";
 
 export interface PresignUploadDTO {
   name: string;
@@ -90,8 +97,56 @@ export class PresignUploadUseCase {
 
     const now = new Date();
     const storageKey = `workspaces/${ctx.workspaceId}/blobs/${randomUUID()}`;
-    const expiresAt = new Date(now.getTime() + UPLOAD_URL_TTL_SECONDS * 1000);
+    const mode = resolveUploadMode(dto.size);
 
+    if (mode === "MULTIPART") {
+      if (!isMultipartPartCountSupported(dto.size)) {
+        throw new BadRequestError("File requires too many multipart parts");
+      }
+      const partSize = MULTIPART_PART_SIZE_BYTES;
+      const totalParts = computeMultipartPartCount(dto.size, partSize);
+      const expiresAt = new Date(
+        now.getTime() + MULTIPART_SESSION_TTL_SECONDS * 1000,
+      );
+      const { uploadId: multipartUploadId } = await this.storage.createMultipartUpload(
+        storageKey,
+        mimeType,
+      );
+
+      const session = new UploadSession(
+        randomUUID(),
+        ctx.workspaceId,
+        ctx.userId,
+        fileId,
+        parentId,
+        name,
+        mimeType,
+        dto.size,
+        storageKey,
+        "PENDING",
+        now,
+        expiresAt,
+        null,
+        "MULTIPART",
+        multipartUploadId,
+        partSize,
+        totalParts,
+      );
+
+      try {
+        await this.uploadRepository.create(session);
+      } catch (error) {
+        // Não deixar um multipart órfão no storage se a sessão não foi gravada.
+        await this.storage
+          .abortMultipartUpload(storageKey, multipartUploadId)
+          .catch(() => undefined);
+        throw error;
+      }
+
+      return toPresignResponse(session, null, "PUT", {});
+    }
+
+    const expiresAt = new Date(now.getTime() + UPLOAD_URL_TTL_SECONDS * 1000);
     const session = new UploadSession(
       randomUUID(),
       ctx.workspaceId,
@@ -105,6 +160,10 @@ export class PresignUploadUseCase {
       "PENDING",
       now,
       expiresAt,
+      null,
+      "SINGLE",
+      null,
+      null,
       null,
     );
 

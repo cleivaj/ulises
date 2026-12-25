@@ -11,6 +11,9 @@ import { TrashEntryUseCase } from "../../application/useCases/TrashEntry.useCase
 import { RestoreEntryUseCase } from "../../application/useCases/RestoreEntry.useCase";
 import { DeleteEntryPermanentlyUseCase } from "../../application/useCases/DeleteEntryPermanently.useCase";
 import { PresignUploadUseCase } from "../../application/useCases/PresignUpload.useCase";
+import { PresignUploadPartsUseCase } from "../../application/useCases/PresignUploadParts.useCase";
+import { GetUploadStatusUseCase } from "../../application/useCases/GetUploadStatus.useCase";
+import { AbortUploadUseCase } from "../../application/useCases/AbortUpload.useCase";
 import { CompleteUploadUseCase } from "../../application/useCases/CompleteUpload.useCase";
 import { GetDownloadUrlUseCase } from "../../application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../application/useCases/ListFileVersions.useCase";
@@ -54,6 +57,15 @@ export class FilesystemController {
 
     @inject(TOKENS.PresignUploadUseCase)
     private readonly presignUploadUseCase: PresignUploadUseCase,
+
+    @inject(TOKENS.PresignUploadPartsUseCase)
+    private readonly presignUploadPartsUseCase: PresignUploadPartsUseCase,
+
+    @inject(TOKENS.GetUploadStatusUseCase)
+    private readonly getUploadStatusUseCase: GetUploadStatusUseCase,
+
+    @inject(TOKENS.AbortUploadUseCase)
+    private readonly abortUploadUseCase: AbortUploadUseCase,
 
     @inject(TOKENS.CompleteUploadUseCase)
     private readonly completeUploadUseCase: CompleteUploadUseCase,
@@ -200,6 +212,44 @@ export class FilesystemController {
         fileId: req.body.fileId ?? null,
       });
       res.status(200).json({ message: "Upload URL created", payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly presignUploadParts: RequestHandler = async (
+    req,
+    res,
+    next,
+  ): Promise<void> => {
+    try {
+      const payload = await this.presignUploadPartsUseCase.execute({
+        uploadId: req.params.uploadId as string,
+        partNumbers: req.body.partNumbers,
+      });
+      res.status(200).json({ message: "Part upload URLs created", payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly uploadStatus: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const payload = await this.getUploadStatusUseCase.execute({
+        uploadId: req.params.uploadId as string,
+      });
+      res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly abortUpload: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      await this.abortUploadUseCase.execute({
+        uploadId: req.params.uploadId as string,
+      });
+      res.status(200).json({ message: "Upload cancelled", payload: null });
     } catch (error) {
       next(error);
     }

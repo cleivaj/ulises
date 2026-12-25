@@ -17,6 +17,21 @@ export interface StoredObjectInfo {
   mimeType: string | null;
 }
 
+export interface MultipartUploadInfo {
+  uploadId: string;
+}
+
+export interface StoredMultipartPart {
+  partNumber: number;
+  etag: string;
+  size: number;
+}
+
+export interface CompletedMultipartPart {
+  partNumber: number;
+  etag: string;
+}
+
 /**
  * Abstração do armazenamento de blobs (S3-compatible: Cloudflare R2 em
  * produção, MinIO em dev). O domínio só conhece esta interface.
@@ -30,4 +45,19 @@ export interface IStorageService {
   /** Stream do objeto para operações server-side (ex.: ZIP de pastas). */
   getObjectStream(key: string): Promise<Readable>;
   delete(key: string): Promise<void>;
+
+  // ---- Multipart upload (ficheiros grandes) ----
+  createMultipartUpload(key: string, mimeType: string): Promise<MultipartUploadInfo>;
+  createMultipartPartUrl(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+  ): Promise<PresignedUploadUrl>;
+  listMultipartParts(key: string, uploadId: string): Promise<StoredMultipartPart[]>;
+  completeMultipartUpload(
+    key: string,
+    uploadId: string,
+    parts: CompletedMultipartPart[],
+  ): Promise<void>;
+  abortMultipartUpload(key: string, uploadId: string): Promise<void>;
 }

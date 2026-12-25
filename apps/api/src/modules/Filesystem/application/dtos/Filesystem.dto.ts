@@ -54,16 +54,19 @@ export function toFileVersionResponse(version: FileVersion, blob: Blob): FileVer
 
 export function toPresignResponse(
   session: UploadSession,
-  uploadUrl: string,
+  uploadUrl: string | null,
   method: "PUT",
   headers: Record<string, string>,
 ): PresignUploadResponseDTO {
   return {
     uploadId: session.id,
+    mode: session.uploadMode,
     uploadUrl,
     method,
     headers,
     expiresAt: session.expiresAt.toISOString(),
+    partSize: session.partSize,
+    totalParts: session.totalParts,
   };
 }
 

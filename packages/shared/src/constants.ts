@@ -17,6 +17,18 @@ export const UPLOAD_URL_TTL_SECONDS = 15 * 60;
 /** TTL do URL pré-assinado de download (10 min). */
 export const DOWNLOAD_URL_TTL_SECONDS = 10 * 60;
 
+/** Uploads maiores que isto usam S3 multipart (partes de 8 MiB). */
+export const MULTIPART_THRESHOLD_BYTES = 8 * 1024 * 1024;
+export const MULTIPART_PART_SIZE_BYTES = 8 * 1024 * 1024;
+export const MULTIPART_MAX_PARTS = 10_000;
+/** Máximo de URLs de partes emitidos numa só chamada de presign. */
+export const MULTIPART_PRESIGN_BATCH_MAX = 50;
+/** A sessão multipart (e os URLs das partes) vive 24h; os URLs das partes renovam-se à medida que são pedidos. */
+export const MULTIPART_SESSION_TTL_SECONDS = 24 * 60 * 60;
+
+export const UPLOAD_MODES = ["SINGLE", "MULTIPART"] as const;
+export type UploadMode = (typeof UPLOAD_MODES)[number];
+
 export const WORKSPACE_ROLES = ["OWNER", "ADMIN", "MEMBER"] as const;
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
 

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getFilesystemController } from "../../../../shared/container/controllers";
 import { authenticate } from "../../../../shared/middleware/authenticate.middleware";
 import { requireWorkspace } from "../../../../shared/middleware/tenant.middleware";
+import { createRateLimiter } from "../../../../shared/middleware/rateLimit.middleware";
 import {
   validateBody,
   validateParams,
@@ -13,16 +14,22 @@ import {
   CreateShareLinkSchema,
   IdParamSchema,
   ListQuerySchema,
+  PresignUploadPartsSchema,
   PresignUploadSchema,
   SearchQuerySchema,
   ShareIdParamSchema,
   UpdateEntrySchema,
+  UploadIdParamSchema,
 } from "../schemas/Filesystem.schema";
 
 const router = Router();
 const controller = getFilesystemController();
 
 router.use(authenticate, requireWorkspace);
+
+// Uploads (presign/partes/complete/abort): limite generoso por IP para travar
+// abuso sem perturbar uploads multipart (que pedem partes em lotes de 50).
+const uploadLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 600 });
 
 // Rotas literais antes das rotas com /:id.
 router.get("/", validateQuery(ListQuerySchema), controller.list);
@@ -31,8 +38,36 @@ router.get("/search", validateQuery(SearchQuerySchema), controller.search);
 router.get("/usage", controller.usage);
 
 router.post("/folders", validateBody(CreateFolderSchema), controller.createFolder);
-router.post("/upload/presign", validateBody(PresignUploadSchema), controller.presignUpload);
-router.post("/upload/complete", validateBody(CompleteUploadSchema), controller.completeUpload);
+router.post(
+  "/upload/presign",
+  uploadLimiter,
+  validateBody(PresignUploadSchema),
+  controller.presignUpload,
+);
+router.post(
+  "/upload/complete",
+  uploadLimiter,
+  validateBody(CompleteUploadSchema),
+  controller.completeUpload,
+);
+router.post(
+  "/upload/:uploadId/parts/presign",
+  uploadLimiter,
+  validateParams(UploadIdParamSchema),
+  validateBody(PresignUploadPartsSchema),
+  controller.presignUploadParts,
+);
+router.get(
+  "/upload/:uploadId",
+  validateParams(UploadIdParamSchema),
+  controller.uploadStatus,
+);
+router.delete(
+  "/upload/:uploadId",
+  uploadLimiter,
+  validateParams(UploadIdParamSchema),
+  controller.abortUpload,
+);
 
 router.get("/:id/download", validateParams(IdParamSchema), controller.download);
 router.get("/:id/preview", validateParams(IdParamSchema), controller.preview);

@@ -1,4 +1,4 @@
-import type { UploadStatus } from "@ulises/shared";
+import type { UploadMode, UploadStatus } from "@ulises/shared";
 
 export class UploadSession {
   private _status: UploadStatus;
@@ -18,6 +18,10 @@ export class UploadSession {
     public readonly createdAt: Date,
     public readonly expiresAt: Date,
     completedAt: Date | null = null,
+    public readonly uploadMode: UploadMode = "SINGLE",
+    public readonly multipartUploadId: string | null = null,
+    public readonly partSize: number | null = null,
+    public readonly totalParts: number | null = null,
   ) {
     this._status = status;
     this._completedAt = completedAt;
@@ -30,8 +34,12 @@ export class UploadSession {
     return this._status === "PENDING";
   }
 
-  public isExpired(): boolean {
-    return Date.now() > this.expiresAt.getTime();
+  public isMultipart(): boolean {
+    return this.uploadMode === "MULTIPART";
+  }
+
+  public isExpired(now: Date = new Date()): boolean {
+    return now.getTime() > this.expiresAt.getTime();
   }
 
   public complete(at: Date): void {
