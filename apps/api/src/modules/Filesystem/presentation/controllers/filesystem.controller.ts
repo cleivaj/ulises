@@ -18,6 +18,7 @@ import { CompleteUploadUseCase } from "../../application/useCases/CompleteUpload
 import { GetDownloadUrlUseCase } from "../../application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../application/useCases/ListFileVersions.useCase";
 import { GetPreviewUrlUseCase } from "../../application/useCases/GetPreviewUrl.useCase";
+import { GetThumbnailUseCase } from "../../application/useCases/GetThumbnail.useCase";
 import { GetFolderZipUseCase } from "../../application/useCases/GetFolderZip.useCase";
 import { CreateShareLinkUseCase } from "../../application/useCases/share/CreateShareLink.useCase";
 import { ListShareLinksUseCase } from "../../application/useCases/share/ListShareLinks.useCase";
@@ -79,6 +80,9 @@ export class FilesystemController {
 
     @inject(TOKENS.GetPreviewUrlUseCase)
     private readonly getPreviewUrlUseCase: GetPreviewUrlUseCase,
+
+    @inject(TOKENS.GetThumbnailUseCase)
+    private readonly getThumbnailUseCase: GetThumbnailUseCase,
 
     @inject(TOKENS.GetFolderZipUseCase)
     private readonly getFolderZipUseCase: GetFolderZipUseCase,
@@ -296,6 +300,17 @@ export class FilesystemController {
   public readonly preview: RequestHandler = async (req, res, next): Promise<void> => {
     try {
       const payload = await this.getPreviewUrlUseCase.execute({
+        id: req.params.id as string,
+      });
+      res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly thumbnail: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const payload = await this.getThumbnailUseCase.execute({
         id: req.params.id as string,
       });
       res.status(200).json({ message: null, payload });

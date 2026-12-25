@@ -10,6 +10,7 @@ import { IBlobRepository } from "../../domain/repositories/IBlob.repository";
 import { IFileVersionRepository } from "../../domain/repositories/IFileVersion.repository";
 import { IUploadSessionRepository } from "../../domain/repositories/IUploadSession.repository";
 import { IStorageService } from "../../domain/services/IStorage.service";
+import { IThumbnailNotifier } from "../../domain/services/IThumbnail.service";
 import { Blob } from "../../domain/entities/Blob.entity";
 import { FileEntry } from "../../domain/entities/FileEntry.entity";
 import { FileVersion } from "../../domain/entities/FileVersion.entity";
@@ -24,6 +25,7 @@ import {
 } from "../../domain/errors/Filesystem.errors";
 import { toFileEntryResponse } from "../dtos/Filesystem.dto";
 import { validateMultipartParts } from "../multipart.helper";
+import { isThumbnailableImage } from "../thumbnail.helper";
 
 export interface CompleteUploadDTO {
   uploadId: string;
@@ -47,6 +49,9 @@ export class CompleteUploadUseCase {
 
     @inject(TOKENS.IStorageService)
     private readonly storage: IStorageService,
+
+    @inject(TOKENS.IThumbnailNotifier)
+    private readonly thumbnailNotifier: IThumbnailNotifier,
   ) {}
 
   async execute(dto: CompleteUploadDTO): Promise<FileEntryDTO> {
@@ -107,6 +112,7 @@ export class CompleteUploadUseCase {
       ? await this.blobRepository.findBySha256(ctx.workspaceId, sha256)
       : null;
     const duplicateStorageKey = existingBlob ? session.storageKey : null;
+    let committedBlobId: string | null = null;
 
     const entry = await withTransaction(async () => {
       const blob =
@@ -120,8 +126,10 @@ export class CompleteUploadUseCase {
             session.mimeType,
             session.storageKey,
             new Date(),
+            isThumbnailableImage(session.mimeType) ? "PENDING" : "NONE",
           ),
         ));
+      committedBlobId = blob.id;
 
       const now = new Date();
       let result: FileEntry;
@@ -184,6 +192,15 @@ export class CompleteUploadUseCase {
 
     if (duplicateStorageKey) {
       await this.storage.delete(duplicateStorageKey).catch(() => undefined);
+    }
+
+    // Imagens: acorda o worker de thumbnails (o blob já ficou PENDING na BD;
+    // dedupe de um blob NONE também passa a PENDING).
+    if (committedBlobId && isThumbnailableImage(session.mimeType)) {
+      await this.blobRepository
+        .ensureThumbnailPending(committedBlobId)
+        .catch(() => undefined);
+      this.thumbnailNotifier.notify();
     }
 
     return toFileEntryResponse(entry);

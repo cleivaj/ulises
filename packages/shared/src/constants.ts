@@ -29,6 +29,18 @@ export const MULTIPART_SESSION_TTL_SECONDS = 24 * 60 * 60;
 export const UPLOAD_MODES = ["SINGLE", "MULTIPART"] as const;
 export type UploadMode = (typeof UPLOAD_MODES)[number];
 
+/** Thumbnails de imagens (gerados de forma assíncrona pela API). */
+export const THUMBNAIL_STATUSES = [
+  "NONE",
+  "PENDING",
+  "PROCESSING",
+  "READY",
+  "FAILED",
+] as const;
+export type ThumbnailStatus = (typeof THUMBNAIL_STATUSES)[number];
+export const THUMBNAIL_MAX_DIMENSION = 400;
+export const THUMBNAIL_MIME_TYPE = "image/webp";
+
 export const WORKSPACE_ROLES = ["OWNER", "ADMIN", "MEMBER"] as const;
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
 

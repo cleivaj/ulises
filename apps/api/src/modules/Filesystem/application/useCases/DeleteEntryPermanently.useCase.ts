@@ -59,7 +59,10 @@ export class DeleteEntryPermanentlyUseCase {
         const unreferenced = await this.blobRepository.findUnreferencedByIds([
           ...candidateBlobIds,
         ]);
-        storageKeysToDelete = unreferenced.map((b) => b.storageKey);
+        storageKeysToDelete = unreferenced.flatMap((b) => [
+          b.storageKey,
+          ...(b.thumbnailKey ? [b.thumbnailKey] : []),
+        ]);
         if (unreferenced.length > 0) {
           await this.blobRepository.deleteByIds(unreferenced.map((b) => b.id));
         }

@@ -8,6 +8,7 @@ import { ShareLinkRepository } from "../../../modules/Filesystem/infrastructure/
 import { ShareAccessLogRepository } from "../../../modules/Filesystem/infrastructure/repositories/ShareAccessLog.repository";
 import { S3StorageService } from "../../../modules/Filesystem/infrastructure/services/S3Storage.service";
 import { ZipService } from "../../../modules/Filesystem/infrastructure/services/Zip.service";
+import { ThumbnailService } from "../../../modules/Filesystem/infrastructure/services/Thumbnail.service";
 import { ListFolderUseCase } from "../../../modules/Filesystem/application/useCases/ListFolder.useCase";
 import { ListTrashUseCase } from "../../../modules/Filesystem/application/useCases/ListTrash.useCase";
 import { SearchFilesUseCase } from "../../../modules/Filesystem/application/useCases/SearchFiles.useCase";
@@ -25,6 +26,7 @@ import { CompleteUploadUseCase } from "../../../modules/Filesystem/application/u
 import { GetDownloadUrlUseCase } from "../../../modules/Filesystem/application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../../modules/Filesystem/application/useCases/ListFileVersions.useCase";
 import { GetPreviewUrlUseCase } from "../../../modules/Filesystem/application/useCases/GetPreviewUrl.useCase";
+import { GetThumbnailUseCase } from "../../../modules/Filesystem/application/useCases/GetThumbnail.useCase";
 import { GetFolderZipUseCase } from "../../../modules/Filesystem/application/useCases/GetFolderZip.useCase";
 import { CreateShareLinkUseCase } from "../../../modules/Filesystem/application/useCases/share/CreateShareLink.useCase";
 import { ListShareLinksUseCase } from "../../../modules/Filesystem/application/useCases/share/ListShareLinks.useCase";
@@ -63,6 +65,10 @@ export function setupFilesystemContainer(): void {
   );
   container.registerSingleton(FILESYSTEM_TOKENS.IStorageService, S3StorageService);
   container.registerSingleton(FILESYSTEM_TOKENS.IZipService, ZipService);
+  container.registerSingleton(FILESYSTEM_TOKENS.ThumbnailService, ThumbnailService);
+  container.register(FILESYSTEM_TOKENS.IThumbnailNotifier, {
+    useFactory: (c) => c.resolve(FILESYSTEM_TOKENS.ThumbnailService),
+  });
 
   container.register(FILESYSTEM_TOKENS.ListFolderUseCase, ListFolderUseCase);
   container.register(FILESYSTEM_TOKENS.ListTrashUseCase, ListTrashUseCase);
@@ -99,6 +105,7 @@ export function setupFilesystemContainer(): void {
     ListFileVersionsUseCase,
   );
   container.register(FILESYSTEM_TOKENS.GetPreviewUrlUseCase, GetPreviewUrlUseCase);
+  container.register(FILESYSTEM_TOKENS.GetThumbnailUseCase, GetThumbnailUseCase);
   container.register(FILESYSTEM_TOKENS.GetFolderZipUseCase, GetFolderZipUseCase);
 
   container.register(

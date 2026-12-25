@@ -2,6 +2,7 @@ import type {
   FileKind,
   SearchSort,
   SortOrder,
+  ThumbnailStatus,
   UploadMode,
   UploadStatus,
   WorkspaceRole,
@@ -237,6 +238,14 @@ export interface PreviewUrlDTO {
   mimeType: string | null;
   size: number;
   expiresIn: number;
+}
+
+export interface ThumbnailDTO {
+  status: ThumbnailStatus;
+  /** URL inline pré-assinado, presente apenas quando status === "READY". */
+  url: string | null;
+  width: number | null;
+  height: number | null;
 }
 
 export interface SearchResultsDTO {

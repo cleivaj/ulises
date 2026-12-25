@@ -82,12 +82,23 @@ model Blob {
   storageKey  String
   createdAt   DateTime @default(now())
 
+  /// Geração assíncrona de thumbnail (imagens): NONE | PENDING | PROCESSING | READY | FAILED
+  thumbnailStatus      String    @default("NONE")
+  thumbnailKey         String?
+  thumbnailMimeType    String?
+  thumbnailWidth       Int?
+  thumbnailHeight      Int?
+  thumbnailAttempts    Int       @default(0)
+  thumbnailError       String?
+  thumbnailUpdatedAt   DateTime?
+
   workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   files     FileEntry[]
   versions  FileVersion[]
 
   @@unique([workspaceId, sha256])
   @@index([workspaceId])
+  @@index([thumbnailStatus, thumbnailUpdatedAt])
 }
 
 model FileEntry {

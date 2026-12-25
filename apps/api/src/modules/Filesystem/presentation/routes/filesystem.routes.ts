@@ -72,6 +72,7 @@ router.delete(
 
 router.get("/:id/download", validateParams(IdParamSchema), controller.download);
 router.get("/:id/preview", validateParams(IdParamSchema), controller.preview);
+router.get("/:id/thumbnail", validateParams(IdParamSchema), controller.thumbnail);
 router.get("/:id/zip", validateParams(IdParamSchema), controller.downloadZip);
 router.get("/:id/versions", validateParams(IdParamSchema), controller.listVersions);
 

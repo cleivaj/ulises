@@ -44,6 +44,10 @@ export interface IStorageService {
   head(key: string): Promise<StoredObjectInfo | null>;
   /** Stream do objeto para operações server-side (ex.: ZIP de pastas). */
   getObjectStream(key: string): Promise<Readable>;
+  /** Bytes do objeto (ex.: gerar thumbnail); recusa objetos acima de maxBytes. */
+  getObjectBytes(key: string, maxBytes?: number): Promise<Buffer>;
+  /** Escrita server-side (ex.: thumbnail gerado). */
+  putObject(key: string, body: Buffer, contentType: string): Promise<void>;
   delete(key: string): Promise<void>;
 
   // ---- Multipart upload (ficheiros grandes) ----

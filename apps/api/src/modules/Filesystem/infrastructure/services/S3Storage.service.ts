@@ -100,6 +100,35 @@ export class S3StorageService implements IStorageService {
     return result.Body as Readable;
   }
 
+  async getObjectBytes(key: string, maxBytes = 64 * 1024 * 1024): Promise<Buffer> {
+    const result = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+    );
+    if (result.ContentLength !== undefined && Number(result.ContentLength) > maxBytes) {
+      throw new Error(`Storage object exceeds ${maxBytes} bytes: ${key}`);
+    }
+    if (!result.Body) {
+      throw new Error(`Storage object has no body: ${key}`);
+    }
+    const body = result.Body as unknown as { transformToByteArray(): Promise<Uint8Array> };
+    const bytes = await body.transformToByteArray();
+    if (bytes.byteLength > maxBytes) {
+      throw new Error(`Storage object exceeds ${maxBytes} bytes: ${key}`);
+    }
+    return Buffer.from(bytes);
+  }
+
+  async putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
   async head(key: string): Promise<StoredObjectInfo | null> {
     try {
       const result = await this.client.send(

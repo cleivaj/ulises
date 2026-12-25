@@ -1,5 +1,9 @@
 import { injectable } from "tsyringe";
-import { IBlobRepository } from "../../domain/repositories/IBlob.repository";
+import type { ThumbnailStatus } from "@ulises/shared";
+import {
+  IBlobRepository,
+  ThumbnailReadyInfo,
+} from "../../domain/repositories/IBlob.repository";
 import { Blob } from "../../domain/entities/Blob.entity";
 import { prisma } from "../../../../lib/prisma";
 import { Blob as PrismaBlob } from "../../../../generated/prisma";
@@ -16,6 +20,17 @@ export class BlobRepository implements IBlobRepository {
         mimeType: blob.mimeType,
         storageKey: blob.storageKey,
         createdAt: blob.createdAt,
+        thumbnailStatus: blob.thumbnailStatus,
+        thumbnailKey: blob.thumbnailKey,
+        thumbnailMimeType: blob.thumbnailMimeType,
+        thumbnailWidth: blob.thumbnailWidth,
+        thumbnailHeight: blob.thumbnailHeight,
+        thumbnailAttempts: blob.thumbnailAttempts,
+        thumbnailError: blob.thumbnailError,
+        thumbnailUpdatedAt:
+          blob.thumbnailStatus === "PENDING" || blob.thumbnailStatus === "PROCESSING"
+            ? new Date()
+            : null,
       },
     });
     return this.toDomain(created);
@@ -51,6 +66,72 @@ export class BlobRepository implements IBlobRepository {
     return result.count;
   }
 
+  async ensureThumbnailPending(blobId: string): Promise<void> {
+    await prisma.blob.updateMany({
+      where: { id: blobId, thumbnailStatus: "NONE" },
+      data: { thumbnailStatus: "PENDING", thumbnailUpdatedAt: new Date() },
+    });
+  }
+
+  async claimThumbnailJobs(limit: number, staleBefore: Date): Promise<string[]> {
+    const now = new Date();
+    const candidates = await prisma.blob.findMany({
+      where: {
+        OR: [
+          { thumbnailStatus: "PENDING" },
+          {
+            thumbnailStatus: "PROCESSING",
+            thumbnailUpdatedAt: { lt: staleBefore },
+          },
+        ],
+      },
+      orderBy: { thumbnailUpdatedAt: "asc" },
+      take: limit,
+      select: { id: true, thumbnailStatus: true, thumbnailUpdatedAt: true },
+    });
+
+    const claimed: string[] = [];
+    for (const candidate of candidates) {
+      const result = await prisma.blob.updateMany({
+        where: {
+          id: candidate.id,
+          thumbnailStatus: candidate.thumbnailStatus,
+          thumbnailUpdatedAt: candidate.thumbnailUpdatedAt,
+        },
+        data: { thumbnailStatus: "PROCESSING", thumbnailUpdatedAt: now },
+      });
+      if (result.count === 1) claimed.push(candidate.id);
+    }
+    return claimed;
+  }
+
+  async markThumbnailReady(blobId: string, info: ThumbnailReadyInfo): Promise<void> {
+    await prisma.blob.updateMany({
+      where: { id: blobId, thumbnailStatus: "PROCESSING" },
+      data: {
+        thumbnailStatus: "READY",
+        thumbnailKey: info.key,
+        thumbnailMimeType: info.mimeType,
+        thumbnailWidth: info.width,
+        thumbnailHeight: info.height,
+        thumbnailError: null,
+        thumbnailUpdatedAt: new Date(),
+      },
+    });
+  }
+
+  async markThumbnailFailed(blobId: string, error: string, retryable: boolean): Promise<void> {
+    await prisma.blob.updateMany({
+      where: { id: blobId, thumbnailStatus: "PROCESSING" },
+      data: {
+        thumbnailStatus: retryable ? "PENDING" : "FAILED",
+        thumbnailError: error,
+        thumbnailAttempts: { increment: 1 },
+        thumbnailUpdatedAt: new Date(),
+      },
+    });
+  }
+
   private toDomain(data: PrismaBlob): Blob {
     return new Blob(
       data.id,
@@ -60,6 +141,13 @@ export class BlobRepository implements IBlobRepository {
       data.mimeType,
       data.storageKey,
       data.createdAt,
+      data.thumbnailStatus as ThumbnailStatus,
+      data.thumbnailKey,
+      data.thumbnailMimeType,
+      data.thumbnailWidth,
+      data.thumbnailHeight,
+      data.thumbnailAttempts,
+      data.thumbnailError,
     );
   }
 }
