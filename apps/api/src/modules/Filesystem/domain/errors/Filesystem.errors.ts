@@ -87,3 +87,19 @@ export class ShareAccessDeniedError extends DomainError {
     super("Unlock this share link first", 401, "SHARE_ACCESS_DENIED");
   }
 }
+
+export class ShareDownloadDisabledError extends DomainError {
+  constructor() {
+    super("Downloads are disabled for this share link", 403, "SHARE_DOWNLOAD_DISABLED");
+  }
+}
+
+export class ShareDownloadLimitReachedError extends DomainError {
+  constructor() {
+    super(
+      "This share link reached its download limit",
+      410,
+      "SHARE_DOWNLOAD_LIMIT_REACHED",
+    );
+  }
+}

@@ -49,6 +49,49 @@ describe("ShareLink entity", () => {
     expect(share.accessCount).toBe(2);
     expect(share.lastAccessedAt).toEqual(afterExpiry);
   });
+
+  it("downloads are unlimited by default and can be disabled or capped", () => {
+    const make = (allowDownload: boolean, maxDownloads: number | null) =>
+      new ShareLink(
+        "share-1",
+        "ws-1",
+        "entry-1",
+        "hash",
+        null,
+        "user-1",
+        null,
+        null,
+        0,
+        null,
+        new Date("2026-01-01T00:00:00Z"),
+        allowDownload,
+        maxDownloads,
+        0,
+      );
+
+    const unlimited = make(true, null);
+    expect(unlimited.allowDownload).toBe(true);
+    expect(unlimited.downloadsRemaining).toBeNull();
+    expect(unlimited.canDownload()).toBe(true);
+
+    const viewOnly = make(false, null);
+    expect(viewOnly.canDownload()).toBe(false);
+    expect(viewOnly.downloadsRemaining).toBeNull();
+
+    const capped = make(true, 2);
+    expect(capped.downloadsRemaining).toBe(2);
+    expect(capped.canDownload()).toBe(true);
+    capped.recordDownload();
+    expect(capped.downloadCount).toBe(1);
+    expect(capped.downloadsRemaining).toBe(1);
+    expect(capped.canDownload()).toBe(true);
+    capped.recordDownload();
+    expect(capped.downloadsRemaining).toBe(0);
+    expect(capped.canDownload()).toBe(false);
+    capped.recordDownload();
+    expect(capped.downloadsRemaining).toBe(0);
+    expect(capped.canDownload()).toBe(false);
+  });
 });
 
 describe("share access tokens", () => {

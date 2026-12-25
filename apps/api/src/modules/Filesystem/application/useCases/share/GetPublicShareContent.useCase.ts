@@ -3,18 +3,19 @@ import type { ShareBreadcrumbDTO, ShareContentDTO } from "@ulises/shared";
 import { TOKENS } from "../../../../../shared/container/tokens";
 import { BadRequestError } from "../../../../../shared/errors/http.errors";
 import { IFileEntryRepository } from "../../../domain/repositories/IFileEntry.repository";
-import { IBlobRepository } from "../../../domain/repositories/IBlob.repository";
-import { IStorageService } from "../../../domain/services/IStorage.service";
+import { IShareAccessLogRepository } from "../../../domain/repositories/IShareAccessLog.repository";
 import { FileEntry } from "../../../domain/entities/FileEntry.entity";
 import { EntryNotFoundError } from "../../../domain/errors/Filesystem.errors";
 import { isSelfOrDescendant } from "../../fileTree.helper";
 import { toShareEntryResponse } from "../../dtos/Filesystem.dto";
 import { assertShareAccess, ResolveShareUseCase } from "./ResolveShare.useCase";
+import { logShareAccess, ShareRequestContext } from "./shareAudit.helper";
 
 export interface GetPublicShareContentDTO {
   token: string;
   accessToken?: string;
   parentId?: string;
+  context?: ShareRequestContext;
 }
 
 @injectable()
@@ -26,11 +27,8 @@ export class GetPublicShareContentUseCase {
     @inject(TOKENS.IFileEntryRepository)
     private readonly fileRepository: IFileEntryRepository,
 
-    @inject(TOKENS.IBlobRepository)
-    private readonly blobRepository: IBlobRepository,
-
-    @inject(TOKENS.IStorageService)
-    private readonly storage: IStorageService,
+    @inject(TOKENS.IShareAccessLogRepository)
+    private readonly accessLogRepository: IShareAccessLogRepository,
   ) {}
 
   async execute(dto: GetPublicShareContentDTO): Promise<ShareContentDTO> {
@@ -38,20 +36,26 @@ export class GetPublicShareContentUseCase {
     assertShareAccess(share.id, dto.accessToken);
 
     const expiresAt = share.expiresAt ? share.expiresAt.toISOString() : null;
+    const accessFlags = {
+      allowDownload: share.allowDownload,
+      downloadsRemaining: share.downloadsRemaining,
+    };
 
     if (entry.isFile) {
       if (dto.parentId) throw new BadRequestError("A file share has no folders");
-      if (!entry.blobId) throw new EntryNotFoundError("File content is missing");
-      const blob = await this.blobRepository.findById(entry.blobId);
-      if (!blob) throw new EntryNotFoundError("File content is missing");
-      const presigned = await this.storage.createDownloadUrl(blob.storageKey, entry.name);
+      await logShareAccess(this.accessLogRepository, {
+        share,
+        action: "VIEW",
+        entryId: entry.id,
+        context: dto.context,
+      });
       return {
         kind: "FILE",
         name: entry.name,
         mimeType: entry.mimeType,
         size: entry.size,
         expiresAt,
-        downloadUrl: presigned.url,
+        ...accessFlags,
       };
     }
 
@@ -90,12 +94,20 @@ export class GetPublicShareContentUseCase {
       name: node.name,
     }));
 
+    await logShareAccess(this.accessLogRepository, {
+      share,
+      action: "VIEW",
+      entryId: current.id,
+      context: dto.context,
+    });
+
     return {
       kind: "FOLDER",
       name: root.name,
       mimeType: null,
       size: 0,
       expiresAt,
+      ...accessFlags,
       entries: children.map(toShareEntryResponse),
       breadcrumbs,
       currentFolderId: current.id,

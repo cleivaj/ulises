@@ -6,6 +6,7 @@ import type {
   PresignUploadResponseDTO,
   PreviewUrlDTO,
   SearchResultsDTO,
+  ShareAccessEventDTO,
   ShareEntryDTO,
   ShareLinkDTO,
   ShareMetaDTO,
@@ -16,6 +17,7 @@ import { FileVersion } from "../../domain/entities/FileVersion.entity";
 import { Blob } from "../../domain/entities/Blob.entity";
 import { UploadSession } from "../../domain/entities/UploadSession.entity";
 import { ShareLink } from "../../domain/entities/ShareLink.entity";
+import { ShareAccessLog } from "../../domain/entities/ShareAccessLog.entity";
 
 export function toFileEntryResponse(entry: FileEntry): FileEntryDTO {
   return {
@@ -132,6 +134,9 @@ export function toShareLinkResponse(
     entryName: entry.name,
     kind: entry.kind,
     protected: share.isProtected,
+    allowDownload: share.allowDownload,
+    maxDownloads: share.maxDownloads,
+    downloadCount: share.downloadCount,
     expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
     revokedAt: share.revokedAt ? share.revokedAt.toISOString() : null,
     accessCount: share.accessCount,
@@ -150,6 +155,20 @@ export function toShareMetaResponse(share: ShareLink, entry: FileEntry): ShareMe
     size: entry.size,
     requiresPassword: share.isProtected,
     expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+    allowDownload: share.allowDownload,
+    downloadsRemaining: share.downloadsRemaining,
+  };
+}
+
+export function toShareAccessEventResponse(log: ShareAccessLog): ShareAccessEventDTO {
+  return {
+    id: log.id,
+    shareId: log.shareId,
+    action: log.action,
+    entryId: log.entryId,
+    ipAddress: log.ipAddress,
+    userAgent: log.userAgent,
+    createdAt: log.createdAt.toISOString(),
   };
 }
 

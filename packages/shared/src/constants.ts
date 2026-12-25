@@ -41,6 +41,7 @@ export type UploadStatus = (typeof UPLOAD_STATUSES)[number];
 export const SHARE_EXPIRY_DAYS = [1, 7, 30, 90] as const;
 export const DEFAULT_SHARE_EXPIRY_DAYS = 7;
 export const MAX_SHARE_EXPIRY_HOURS = 24 * 365;
+export const MAX_SHARE_DOWNLOADS = 1_000_000;
 
 /** TTL do token de acesso devolvido ao desbloquear um link de partilha. */
 export const SHARE_ACCESS_TTL_SECONDS = 30 * 60;

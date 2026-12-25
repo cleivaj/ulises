@@ -4,20 +4,26 @@ import { TOKENS } from "../../../../../shared/container/tokens";
 import { BadRequestError } from "../../../../../shared/errors/http.errors";
 import { IFileEntryRepository } from "../../../domain/repositories/IFileEntry.repository";
 import { IBlobRepository } from "../../../domain/repositories/IBlob.repository";
+import { IShareLinkRepository } from "../../../domain/repositories/IShareLink.repository";
+import { IShareAccessLogRepository } from "../../../domain/repositories/IShareAccessLog.repository";
 import { IStorageService } from "../../../domain/services/IStorage.service";
 import { FileEntry } from "../../../domain/entities/FileEntry.entity";
 import {
   EntryNotFoundError,
   NotAFileError,
+  ShareDownloadDisabledError,
+  ShareDownloadLimitReachedError,
 } from "../../../domain/errors/Filesystem.errors";
 import { isSelfOrDescendant } from "../../fileTree.helper";
 import { toDownloadUrlResponse } from "../../dtos/Filesystem.dto";
 import { assertShareAccess, ResolveShareUseCase } from "./ResolveShare.useCase";
+import { logShareAccess, ShareRequestContext } from "./shareAudit.helper";
 
 export interface GetPublicShareDownloadDTO {
   token: string;
   accessToken?: string;
   entryId?: string;
+  context?: ShareRequestContext;
 }
 
 @injectable()
@@ -31,6 +37,12 @@ export class GetPublicShareDownloadUseCase {
 
     @inject(TOKENS.IBlobRepository)
     private readonly blobRepository: IBlobRepository,
+
+    @inject(TOKENS.IShareLinkRepository)
+    private readonly shareRepository: IShareLinkRepository,
+
+    @inject(TOKENS.IShareAccessLogRepository)
+    private readonly accessLogRepository: IShareAccessLogRepository,
 
     @inject(TOKENS.IStorageService)
     private readonly storage: IStorageService,
@@ -66,7 +78,27 @@ export class GetPublicShareDownloadUseCase {
     const blob = await this.blobRepository.findById(target.blobId);
     if (!blob) throw new EntryNotFoundError("File content is missing");
 
+    if (!share.allowDownload) throw new ShareDownloadDisabledError();
+    if (share.maxDownloads !== null && share.downloadCount >= share.maxDownloads) {
+      throw new ShareDownloadLimitReachedError();
+    }
+
+    // Incremento atómico: nunca deixa o contador passar o limite.
+    const consumed = await this.shareRepository.tryConsumeDownload(
+      share.id,
+      share.maxDownloads,
+    );
+    if (!consumed) throw new ShareDownloadLimitReachedError();
+    share.recordDownload();
+
     const presigned = await this.storage.createDownloadUrl(blob.storageKey, target.name);
+    await logShareAccess(this.accessLogRepository, {
+      share,
+      action: "DOWNLOAD",
+      entryId: target.id,
+      context: dto.context,
+    });
+
     return toDownloadUrlResponse(presigned.url, presigned.expiresIn, target);
   }
 }

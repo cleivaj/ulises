@@ -17,6 +17,7 @@ import {
   PresignUploadPartsSchema,
   PresignUploadSchema,
   SearchQuerySchema,
+  ShareEventsQuerySchema,
   ShareIdParamSchema,
   UpdateEntrySchema,
   UploadIdParamSchema,
@@ -80,6 +81,12 @@ router.post(
   validateParams(IdParamSchema),
   validateBody(CreateShareLinkSchema),
   controller.createShare,
+);
+router.get(
+  "/:id/shares/:shareId/events",
+  validateParams(ShareIdParamSchema),
+  validateQuery(ShareEventsQuerySchema),
+  controller.listShareEvents,
 );
 router.delete(
   "/:id/shares/:shareId",

@@ -8,6 +8,7 @@ const TENANT_SCOPED_MODELS = new Set<string>([
   "FileEntry",
   "UploadSession",
   "ShareLink",
+  "ShareAccessLog",
   "WorkspaceInvitation",
 ]);
 

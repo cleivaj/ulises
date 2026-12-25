@@ -2,6 +2,7 @@ export class ShareLink {
   private _revokedAt: Date | null;
   private _accessCount: number;
   private _lastAccessedAt: Date | null;
+  private _downloadCount: number;
 
   constructor(
     public readonly id: string,
@@ -15,10 +16,14 @@ export class ShareLink {
     accessCount: number,
     lastAccessedAt: Date | null,
     public readonly createdAt: Date,
+    public readonly allowDownload: boolean = true,
+    public readonly maxDownloads: number | null = null,
+    downloadCount: number = 0,
   ) {
     this._revokedAt = revokedAt;
     this._accessCount = accessCount;
     this._lastAccessedAt = lastAccessedAt;
+    this._downloadCount = downloadCount;
   }
 
   get revokedAt(): Date | null {
@@ -33,8 +38,22 @@ export class ShareLink {
     return this._lastAccessedAt;
   }
 
+  get downloadCount(): number {
+    return this._downloadCount;
+  }
+
   get isProtected(): boolean {
     return this.passwordHash !== null;
+  }
+
+  /** null = ilimitado; 0 = limite atingido. */
+  get downloadsRemaining(): number | null {
+    if (this.maxDownloads === null) return null;
+    return Math.max(0, this.maxDownloads - this._downloadCount);
+  }
+
+  public canDownload(): boolean {
+    return this.allowDownload && (this.maxDownloads === null || this._downloadCount < this.maxDownloads);
   }
 
   public isRevoked(): boolean {
@@ -56,5 +75,9 @@ export class ShareLink {
   public recordAccess(at: Date): void {
     this._accessCount += 1;
     this._lastAccessedAt = at;
+  }
+
+  public recordDownload(): void {
+    this._downloadCount += 1;
   }
 }

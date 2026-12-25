@@ -12,6 +12,14 @@ function shareAccessHeader(req: Request): string | undefined {
   return req.header("x-share-token") || undefined;
 }
 
+function shareRequestContext(req: Request) {
+  const ua = req.headers["user-agent"];
+  return {
+    ipAddress: req.ip,
+    userAgent: typeof ua === "string" ? ua : undefined,
+  };
+}
+
 @injectable()
 export class PublicShareController {
   constructor(
@@ -47,6 +55,7 @@ export class PublicShareController {
       const payload = await this.unlockUseCase.execute({
         token: req.params.token as string,
         password: req.body?.password,
+        context: shareRequestContext(req),
       });
       res.status(200).json({ message: null, payload });
     } catch (error) {
@@ -61,6 +70,7 @@ export class PublicShareController {
         token: req.params.token as string,
         accessToken: shareAccessHeader(req),
         parentId: query.parentId,
+        context: shareRequestContext(req),
       });
       res.status(200).json({ message: null, payload });
     } catch (error) {
@@ -75,6 +85,7 @@ export class PublicShareController {
         token: req.params.token as string,
         accessToken: shareAccessHeader(req),
         entryId: query.entryId,
+        context: shareRequestContext(req),
       });
       res.status(200).json({ message: null, payload });
     } catch (error) {
@@ -89,6 +100,7 @@ export class PublicShareController {
         token: req.params.token as string,
         accessToken: shareAccessHeader(req),
         entryId: query.entryId,
+        context: shareRequestContext(req),
       });
       sendZipResponse(res, stream, fileName);
     } catch (error) {

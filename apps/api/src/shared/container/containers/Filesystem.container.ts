@@ -5,6 +5,7 @@ import { BlobRepository } from "../../../modules/Filesystem/infrastructure/repos
 import { FileVersionRepository } from "../../../modules/Filesystem/infrastructure/repositories/FileVersion.repository";
 import { UploadSessionRepository } from "../../../modules/Filesystem/infrastructure/repositories/UploadSession.repository";
 import { ShareLinkRepository } from "../../../modules/Filesystem/infrastructure/repositories/ShareLink.repository";
+import { ShareAccessLogRepository } from "../../../modules/Filesystem/infrastructure/repositories/ShareAccessLog.repository";
 import { S3StorageService } from "../../../modules/Filesystem/infrastructure/services/S3Storage.service";
 import { ZipService } from "../../../modules/Filesystem/infrastructure/services/Zip.service";
 import { ListFolderUseCase } from "../../../modules/Filesystem/application/useCases/ListFolder.useCase";
@@ -28,6 +29,7 @@ import { GetFolderZipUseCase } from "../../../modules/Filesystem/application/use
 import { CreateShareLinkUseCase } from "../../../modules/Filesystem/application/useCases/share/CreateShareLink.useCase";
 import { ListShareLinksUseCase } from "../../../modules/Filesystem/application/useCases/share/ListShareLinks.useCase";
 import { RevokeShareLinkUseCase } from "../../../modules/Filesystem/application/useCases/share/RevokeShareLink.useCase";
+import { ListShareEventsUseCase } from "../../../modules/Filesystem/application/useCases/share/ListShareEvents.useCase";
 import { ResolveShareUseCase } from "../../../modules/Filesystem/application/useCases/share/ResolveShare.useCase";
 import { GetPublicShareMetaUseCase } from "../../../modules/Filesystem/application/useCases/share/GetPublicShareMeta.useCase";
 import { UnlockShareUseCase } from "../../../modules/Filesystem/application/useCases/share/UnlockShare.useCase";
@@ -54,6 +56,10 @@ export function setupFilesystemContainer(): void {
   container.registerSingleton(
     FILESYSTEM_TOKENS.IShareLinkRepository,
     ShareLinkRepository,
+  );
+  container.registerSingleton(
+    FILESYSTEM_TOKENS.IShareAccessLogRepository,
+    ShareAccessLogRepository,
   );
   container.registerSingleton(FILESYSTEM_TOKENS.IStorageService, S3StorageService);
   container.registerSingleton(FILESYSTEM_TOKENS.IZipService, ZipService);
@@ -106,6 +112,10 @@ export function setupFilesystemContainer(): void {
   container.register(
     FILESYSTEM_TOKENS.RevokeShareLinkUseCase,
     RevokeShareLinkUseCase,
+  );
+  container.register(
+    FILESYSTEM_TOKENS.ListShareEventsUseCase,
+    ListShareEventsUseCase,
   );
   container.register(FILESYSTEM_TOKENS.ResolveShareUseCase, ResolveShareUseCase);
   container.register(

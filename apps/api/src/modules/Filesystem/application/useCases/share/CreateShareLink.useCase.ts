@@ -2,6 +2,7 @@ import { inject, injectable } from "tsyringe";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   DEFAULT_SHARE_EXPIRY_DAYS,
+  MAX_SHARE_DOWNLOADS,
   MAX_SHARE_EXPIRY_HOURS,
   type ShareLinkDTO,
 } from "@ulises/shared";
@@ -21,6 +22,8 @@ export interface CreateShareLinkDTO {
   entryId: string;
   expiresInHours?: number | null;
   password?: string;
+  allowDownload?: boolean;
+  maxDownloads?: number | null;
 }
 
 @injectable()
@@ -41,6 +44,26 @@ export class CreateShareLinkUseCase {
 
     const entry = await this.fileRepository.findActiveById(dto.entryId);
     if (!entry) throw new EntryNotFoundError();
+
+    const allowDownload = dto.allowDownload ?? true;
+    const maxDownloads = dto.maxDownloads ?? null;
+
+    if (!allowDownload && entry.isFile) {
+      throw new BadRequestError("File share links must allow downloads");
+    }
+    if (!allowDownload && maxDownloads !== null) {
+      throw new BadRequestError("maxDownloads requires allowDownload to be true");
+    }
+    if (
+      maxDownloads !== null &&
+      (!Number.isInteger(maxDownloads) ||
+        maxDownloads < 1 ||
+        maxDownloads > MAX_SHARE_DOWNLOADS)
+    ) {
+      throw new BadRequestError(
+        `maxDownloads must be an integer between 1 and ${MAX_SHARE_DOWNLOADS}, or null`,
+      );
+    }
 
     let expiresAt: Date | null;
     const now = new Date();
@@ -77,6 +100,9 @@ export class CreateShareLinkUseCase {
       0,
       null,
       now,
+      allowDownload,
+      maxDownloads,
+      0,
     );
     await this.shareRepository.create(share);
 

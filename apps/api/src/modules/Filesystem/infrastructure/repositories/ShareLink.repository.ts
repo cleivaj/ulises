@@ -20,6 +20,9 @@ export class ShareLinkRepository implements IShareLinkRepository {
         accessCount: share.accessCount,
         lastAccessedAt: share.lastAccessedAt,
         createdAt: share.createdAt,
+        allowDownload: share.allowDownload,
+        maxDownloads: share.maxDownloads,
+        downloadCount: share.downloadCount,
       },
     });
     return this.toDomain(created);
@@ -55,6 +58,23 @@ export class ShareLinkRepository implements IShareLinkRepository {
     return rows.map((row) => this.toDomain(row));
   }
 
+  async tryConsumeDownload(shareId: string, maxDownloads: number | null): Promise<boolean> {
+    if (maxDownloads === null) {
+      const result = await prisma.shareLink.updateMany({
+        where: { id: shareId },
+        data: { downloadCount: { increment: 1 } },
+      });
+      return result.count > 0;
+    }
+
+    // Condição no WHERE: incremento atómico que nunca ultrapassa o limite.
+    const result = await prisma.shareLink.updateMany({
+      where: { id: shareId, downloadCount: { lt: maxDownloads } },
+      data: { downloadCount: { increment: 1 } },
+    });
+    return result.count > 0;
+  }
+
   private toDomain(data: PrismaShareLink): ShareLink {
     return new ShareLink(
       data.id,
@@ -68,6 +88,9 @@ export class ShareLinkRepository implements IShareLinkRepository {
       data.accessCount,
       data.lastAccessedAt,
       data.createdAt,
+      data.allowDownload,
+      data.maxDownloads,
+      data.downloadCount,
     );
   }
 }

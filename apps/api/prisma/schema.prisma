@@ -173,12 +173,36 @@ model ShareLink {
   accessCount    Int       @default(0)
   lastAccessedAt DateTime?
   createdAt      DateTime  @default(now())
+  /// Se false, o link é só de visualização (pastas): sem downloads nem ZIP.
+  allowDownload  Boolean   @default(true)
+  /// Limite total de downloads (null = ilimitado).
+  maxDownloads   Int?
+  downloadCount  Int       @default(0)
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  entry     FileEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
-  creator   User      @relation("ShareCreator", fields: [createdBy], references: [id])
+  workspace  Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  entry      FileEntry        @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  creator    User             @relation("ShareCreator", fields: [createdBy], references: [id])
+  accessLogs ShareAccessLog[]
 
   @@index([workspaceId, entryId])
+  @@index([workspaceId])
+}
+
+/// Trilho de auditoria dos acessos públicos a um link de partilha.
+model ShareAccessLog {
+  id          String   @id @default(uuid())
+  shareId     String
+  workspaceId String
+  /// UNLOCK | UNLOCK_FAILED | VIEW | DOWNLOAD | ZIP
+  action      String
+  entryId     String?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  share ShareLink @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  @@index([shareId, createdAt])
   @@index([workspaceId])
 }
 

@@ -29,6 +29,8 @@ export type DomainErrorCode =
   | "SHARE_PASSWORD_REQUIRED"
   | "INVALID_SHARE_PASSWORD"
   | "SHARE_ACCESS_DENIED"
+  | "SHARE_DOWNLOAD_DISABLED"
+  | "SHARE_DOWNLOAD_LIMIT_REACHED"
   | "RATE_LIMITED";
 
 export class DomainError extends Error {

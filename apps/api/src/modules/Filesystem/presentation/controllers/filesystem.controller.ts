@@ -22,6 +22,7 @@ import { GetFolderZipUseCase } from "../../application/useCases/GetFolderZip.use
 import { CreateShareLinkUseCase } from "../../application/useCases/share/CreateShareLink.useCase";
 import { ListShareLinksUseCase } from "../../application/useCases/share/ListShareLinks.useCase";
 import { RevokeShareLinkUseCase } from "../../application/useCases/share/RevokeShareLink.useCase";
+import { ListShareEventsUseCase } from "../../application/useCases/share/ListShareEvents.useCase";
 import { sendZipResponse } from "../../../../shared/utils/zipResponse.util";
 import type { FileKind, SearchSort, SortOrder } from "@ulises/shared";
 
@@ -90,6 +91,9 @@ export class FilesystemController {
 
     @inject(TOKENS.RevokeShareLinkUseCase)
     private readonly revokeShareLinkUseCase: RevokeShareLinkUseCase,
+
+    @inject(TOKENS.ListShareEventsUseCase)
+    private readonly listShareEventsUseCase: ListShareEventsUseCase,
   ) {}
 
   public readonly list: RequestHandler = async (req, res, next): Promise<void> => {
@@ -317,6 +321,8 @@ export class FilesystemController {
         entryId: req.params.id as string,
         expiresInHours: req.body.expiresInHours,
         password: req.body.password,
+        allowDownload: req.body.allowDownload,
+        maxDownloads: req.body.maxDownloads,
       });
       res.status(201).json({ message: "Share link created", payload });
     } catch (error) {
@@ -328,6 +334,20 @@ export class FilesystemController {
     try {
       const payload = await this.listShareLinksUseCase.execute({
         entryId: req.params.id as string,
+      });
+      res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly listShareEvents: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const query = (req.validatedQuery ?? {}) as { limit?: number };
+      const payload = await this.listShareEventsUseCase.execute({
+        entryId: req.params.id as string,
+        shareId: req.params.shareId as string,
+        limit: query.limit,
       });
       res.status(200).json({ message: null, payload });
     } catch (error) {

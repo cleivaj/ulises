@@ -259,6 +259,10 @@ export interface CreateShareLinkInputDTO {
   /** Horas até expirar; `null` = nunca expira; omitido = 7 dias. */
   expiresInHours?: number | null;
   password?: string;
+  /** Default true. Se false, o link é só de visualização (pastas). */
+  allowDownload?: boolean;
+  /** Limite total de downloads (1..1 000 000); `null` = ilimitado. */
+  maxDownloads?: number | null;
 }
 
 export interface ShareLinkDTO {
@@ -268,6 +272,9 @@ export interface ShareLinkDTO {
   entryName: string;
   kind: FileKind;
   protected: boolean;
+  allowDownload: boolean;
+  maxDownloads: number | null;
+  downloadCount: number;
   expiresAt: string | null;
   revokedAt: string | null;
   accessCount: number;
@@ -279,6 +286,23 @@ export interface ShareLinkDTO {
   url?: string;
 }
 
+export type ShareAccessAction =
+  | "UNLOCK"
+  | "UNLOCK_FAILED"
+  | "VIEW"
+  | "DOWNLOAD"
+  | "ZIP";
+
+export interface ShareAccessEventDTO {
+  id: string;
+  shareId: string;
+  action: ShareAccessAction;
+  entryId: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}
+
 export interface ShareMetaDTO {
   kind: FileKind;
   name: string;
@@ -286,6 +310,9 @@ export interface ShareMetaDTO {
   size: number;
   requiresPassword: boolean;
   expiresAt: string | null;
+  allowDownload: boolean;
+  /** null = ilimitado; 0 = limite atingido. */
+  downloadsRemaining: number | null;
 }
 
 export interface ShareEntryDTO {
@@ -308,8 +335,9 @@ export interface ShareContentDTO {
   mimeType: string | null;
   size: number;
   expiresAt: string | null;
-  /** Ficheiro: URL de descarga pré-assinado. */
-  downloadUrl?: string;
+  allowDownload: boolean;
+  /** null = ilimitado; 0 = limite atingido. */
+  downloadsRemaining: number | null;
   /** Pasta: listagem da pasta atual. */
   entries?: ShareEntryDTO[];
   breadcrumbs?: ShareBreadcrumbDTO[];

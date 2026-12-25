@@ -3,6 +3,7 @@ import {
   FILE_KINDS,
   MAX_FILE_SIZE_BYTES,
   MAX_NAME_LENGTH,
+  MAX_SHARE_DOWNLOADS,
   MAX_SHARE_EXPIRY_HOURS,
   MULTIPART_MAX_PARTS,
   MULTIPART_PRESIGN_BATCH_MAX,
@@ -80,6 +81,18 @@ export const CreateShareLinkSchema = z.object({
     .nullable()
     .optional(),
   password: z.string().min(4).max(128).optional(),
+  allowDownload: z.boolean().optional(),
+  maxDownloads: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_SHARE_DOWNLOADS)
+    .nullable()
+    .optional(),
+});
+
+export const ShareEventsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).optional(),
 });
 
 export const ShareTokenParamSchema = z.object({
