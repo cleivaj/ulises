@@ -1,0 +1,196 @@
+import type { ApiEnvelope, ApiErrorEnvelope, AuthPayloadDTO } from "@ulises/shared";
+import {
+  clearSession,
+  getSession,
+  getWorkspaceId,
+  setSession,
+} from "./session";
+
+export const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001/api/v1"
+).replace(/\/+$/, "");
+
+export interface ApiFieldError {
+  field: string;
+  message: string;
+  code: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly errorCode: string | null = null,
+    public readonly details?: ApiFieldError[],
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  if (error instanceof Error) return error.message;
+  return "Something went wrong. Please try again.";
+}
+
+export interface ApiFetchOptions {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  /** Envia Authorization (default: true). */
+  auth?: boolean;
+  /** Envia X-Workspace-Id (default: true). */
+  workspace?: boolean;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+function redirectToLogin(): void {
+  if (typeof window === "undefined") return;
+  if (window.location.pathname.startsWith("/login") || window.location.pathname.startsWith("/register")) {
+    return;
+  }
+  window.location.replace("/login/");
+}
+
+// Single-flight: vários 401 em paralelo só fazem um refresh.
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function refreshSession(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    const session = getSession();
+    if (!session?.refreshToken) return false;
+    try {
+      const res = await fetch(`${API_URL}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: session.refreshToken }),
+      });
+      if (!res.ok) return false;
+      const json = (await res.json()) as ApiEnvelope<AuthPayloadDTO>;
+      if (!json?.payload?.token) return false;
+      setSession(json.payload);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      // Liberta no próximo tick para que chamadas concorrentes reaproveitem.
+      setTimeout(() => {
+        refreshInFlight = null;
+      }, 0);
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
+  const {
+    method = "GET",
+    body,
+    auth = true,
+    workspace = true,
+    headers: extraHeaders,
+    signal,
+  } = options;
+
+  const buildHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (auth) {
+      const session = getSession();
+      if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+    }
+    if (workspace) {
+      const workspaceId = getWorkspaceId();
+      if (workspaceId) headers["X-Workspace-Id"] = workspaceId;
+    }
+    return { ...headers, ...extraHeaders };
+  };
+
+  const doRequest = () =>
+    fetch(`${API_URL}${path}`, {
+      method,
+      headers: buildHeaders(),
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    });
+
+  let res = await doRequest();
+
+  if (res.status === 401 && auth) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      res = await doRequest();
+    } else {
+      clearSession();
+      redirectToLogin();
+    }
+  }
+
+  let json: ApiEnvelope<T> | ApiErrorEnvelope | null = null;
+  try {
+    json = (await res.json()) as ApiEnvelope<T> | ApiErrorEnvelope;
+  } catch {
+    json = null;
+  }
+
+  const isErrorEnvelope =
+    json !== null && ("ok" in json ? json.ok === false : false);
+
+  if (!res.ok || isErrorEnvelope) {
+    const errorEnvelope = json as Partial<ApiErrorEnvelope> | null;
+    throw new ApiError(
+      errorEnvelope?.message || `Request failed (${res.status})`,
+      res.status,
+      errorEnvelope?.errorCode ?? null,
+      errorEnvelope?.details,
+    );
+  }
+
+  return ((json as ApiEnvelope<T> | null)?.payload ?? null) as T;
+}
+
+/** PUT direto para o URL pré-assinado do storage, com progresso (XHR). */
+export function putToPresignedUrl(
+  url: string,
+  headers: Record<string, string>,
+  file: File,
+  onProgress?: (fraction: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    for (const [key, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(key, value);
+    }
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(new Error(`Storage rejected the upload (HTTP ${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error("Network error while uploading to storage"));
+    xhr.onabort = () => reject(new Error("Upload cancelled"));
+    xhr.send(file);
+  });
+}
+
+/** SHA-256 opcional (Web Crypto) para dedupe; ignorado em contextos sem crypto.subtle. */
+export async function sha256OfFile(file: File): Promise<string | undefined> {
+  const MAX_HASH_BYTES = 64 * 1024 * 1024;
+  if (file.size > MAX_HASH_BYTES || typeof crypto === "undefined" || !crypto.subtle) {
+    return undefined;
+  }
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  } catch {
+    return undefined;
+  }
+}

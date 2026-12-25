@@ -1,0 +1,1272 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  CloudUpload,
+  Download,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  HardDrive,
+  History,
+  Home,
+  Loader2,
+  LogOut,
+  Menu,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  MAX_FILE_SIZE_BYTES,
+  type BreadcrumbDTO,
+  type DownloadUrlDTO,
+  type FileEntryDTO,
+  type FolderListingDTO,
+  type PresignUploadResponseDTO,
+  type StorageUsageDTO,
+} from "@ulises/shared";
+import { useAuth } from "./AuthProvider";
+import { FileTypeIcon } from "./FileTypeIcon";
+import { FolderPicker } from "./FolderPicker";
+import { PromptModal } from "./PromptModal";
+import { VersionsModal } from "./VersionsModal";
+import {
+  apiFetch,
+  getErrorMessage,
+  putToPresignedUrl,
+  sha256OfFile,
+} from "@/lib/api";
+import { formatBytes, formatDate, initials, localId } from "@/lib/format";
+import {
+  btnPrimary,
+  btnSecondary,
+  iconBtn,
+  inputClass,
+} from "@/lib/styles";
+
+type View = "files" | "trash";
+
+interface UploadTask {
+  id: string;
+  name: string;
+  progress: number;
+  status: "uploading" | "done" | "error";
+  error?: string;
+}
+
+const sideNavBase =
+  "flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition";
+const sideNavActive = "bg-white/10 text-white shadow-inner";
+const sideNavIdle = "text-slate-400 hover:bg-white/5 hover:text-slate-100";
+
+export function Explorer() {
+  const router = useRouter();
+  const {
+    user,
+    workspaces,
+    activeWorkspaceId,
+    activeWorkspace,
+    selectWorkspace,
+    createWorkspace,
+    logout,
+  } = useAuth();
+
+  const [view, setView] = useState<View>("files");
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const [items, setItems] = useState<FileEntryDTO[]>([]);
+  const [trashItems, setTrashItems] = useState<FileEntryDTO[]>([]);
+  const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbDTO[]>([
+    { id: null, name: "My files" },
+  ]);
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState<string | null>(null);
+  const [searchResults, setSearchResults] = useState<FileEntryDTO[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [usage, setUsage] = useState<StorageUsageDTO | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [uploads, setUploads] = useState<UploadTask[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Modais
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<FileEntryDTO | null>(null);
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [moveTarget, setMoveTarget] = useState<FileEntryDTO | null>(null);
+  const [versionsTarget, setVersionsTarget] = useState<FileEntryDTO | null>(null);
+  const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
+  const [wsBusy, setWsBusy] = useState(false);
+  const [wsError, setWsError] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const versionInputRef = useRef<HTMLInputElement>(null);
+  const versionTargetRef = useRef<FileEntryDTO | null>(null);
+
+  const isSearchMode = searchQuery !== null;
+  const canUpload = view === "files" && !isSearchMode;
+  const contextRef = useRef({ view, folderId, searchQuery });
+  contextRef.current = { view, folderId, searchQuery };
+
+  // ---------- data loading ----------
+
+  const loadUsage = useCallback(async () => {
+    try {
+      const data = await apiFetch<StorageUsageDTO>("/files/usage");
+      setUsage(data);
+    } catch {
+      // silencioso: o indicador de quota não deve bloquear a navegação
+    }
+  }, []);
+
+  const loadFolder = useCallback(async (id: string | null) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiFetch<FolderListingDTO>(
+        `/files${id ? `?parentId=${encodeURIComponent(id)}` : ""}`,
+      );
+      setView("files");
+      setFolderId(id);
+      setItems(data.items);
+      setBreadcrumbs(data.breadcrumbs);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadTrash = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiFetch<FileEntryDTO[]>("/files/trash");
+      setView("trash");
+      setTrashItems(data);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const runSearch = useCallback(async (query: string) => {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiFetch<FileEntryDTO[]>(
+        `/files/search?q=${encodeURIComponent(trimmed)}`,
+      );
+      setSearchResults(data);
+      setSearchQuery(trimmed);
+      setSearchInput(trimmed);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const exitSearch = useCallback(() => {
+    setSearchQuery(null);
+    setSearchInput("");
+    setSearchResults([]);
+    if (contextRef.current.view === "trash") void loadTrash();
+    else void loadFolder(contextRef.current.folderId);
+  }, [loadFolder, loadTrash]);
+
+  const refreshAfterMutation = useCallback(async () => {
+    const ctx = contextRef.current;
+    if (ctx.searchQuery !== null) await runSearch(ctx.searchQuery);
+    else if (ctx.view === "trash") await loadTrash();
+    else await loadFolder(ctx.folderId);
+    await loadUsage();
+  }, [loadFolder, loadTrash, loadUsage, runSearch]);
+
+  // Recarrega tudo quando o workspace ativo muda.
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    setView("files");
+    setFolderId(null);
+    setSearchQuery(null);
+    setSearchInput("");
+    setSearchResults([]);
+    setItems([]);
+    setTrashItems([]);
+    setBreadcrumbs([{ id: null, name: "My files" }]);
+    setUploads([]);
+    setError(null);
+    setUsage(null);
+    void loadFolder(null);
+    void loadUsage();
+  }, [activeWorkspaceId, loadFolder, loadUsage]);
+
+  // Aviso ao sair com uploads em curso.
+  const hasActiveUploads = uploads.some((task) => task.status === "uploading");
+  useEffect(() => {
+    if (!hasActiveUploads) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [hasActiveUploads]);
+
+  // ---------- navegação ----------
+
+  const openFolder = (id: string | null) => {
+    setSearchQuery(null);
+    setSearchInput("");
+    setSearchResults([]);
+    setMobileNavOpen(false);
+    setView("files");
+    void loadFolder(id);
+  };
+
+  const openTrash = () => {
+    setSearchQuery(null);
+    setSearchInput("");
+    setSearchResults([]);
+    setMobileNavOpen(false);
+    void loadTrash();
+    void loadUsage();
+  };
+
+  const submitSearch = (event: FormEvent) => {
+    event.preventDefault();
+    const query = searchInput.trim();
+    if (!query) {
+      if (isSearchMode) exitSearch();
+      return;
+    }
+    void runSearch(query);
+  };
+
+  // ---------- mutations ----------
+
+  const withPromptState = async (
+    setBusy: (value: boolean) => void,
+    setPromptError: (value: string | null) => void,
+    action: () => Promise<void>,
+  ) => {
+    setBusy(true);
+    setPromptError(null);
+    try {
+      await action();
+    } catch (err) {
+      setPromptError(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createFolder = (name: string) => {
+    void withPromptState(setFolderBusy, setFolderError, async () => {
+      await apiFetch<FileEntryDTO>("/files/folders", {
+        method: "POST",
+        body: { name, parentId: folderId },
+      });
+      setNewFolderOpen(false);
+      await refreshAfterMutation();
+    });
+  };
+
+  const renameEntry = (name: string) => {
+    const target = renameTarget;
+    if (!target) return;
+    void withPromptState(setRenameBusy, setRenameError, async () => {
+      await apiFetch<FileEntryDTO>(`/files/${target.id}`, {
+        method: "PATCH",
+        body: { name },
+      });
+      setRenameTarget(null);
+      await refreshAfterMutation();
+    });
+  };
+
+  const moveEntry = async (parentId: string | null) => {
+    const target = moveTarget;
+    if (!target) return;
+    await apiFetch<FileEntryDTO>(`/files/${target.id}`, {
+      method: "PATCH",
+      body: { parentId },
+    });
+    setMoveTarget(null);
+    await refreshAfterMutation();
+  };
+
+  const createWorkspaceEntry = (name: string) => {
+    void withPromptState(setWsBusy, setWsError, async () => {
+      await createWorkspace(name);
+      setNewWorkspaceOpen(false);
+      setMobileNavOpen(false);
+    });
+  };
+
+  const trashEntry = async (item: FileEntryDTO) => {
+    try {
+      setError(null);
+      await apiFetch(`/files/${item.id}`, { method: "DELETE" });
+      await refreshAfterMutation();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  const restoreEntry = async (item: FileEntryDTO) => {
+    try {
+      setError(null);
+      await apiFetch(`/files/${item.id}/restore`, { method: "POST" });
+      await refreshAfterMutation();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  const deletePermanently = async (item: FileEntryDTO) => {
+    if (
+      !window.confirm(
+        `Permanently delete "${item.name}"? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      setError(null);
+      await apiFetch(`/files/${item.id}/permanent`, { method: "DELETE" });
+      await refreshAfterMutation();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  const downloadEntry = async (item: FileEntryDTO) => {
+    try {
+      setError(null);
+      const data = await apiFetch<DownloadUrlDTO>(`/files/${item.id}/download`);
+      window.open(data.url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  // ---------- uploads ----------
+
+  const patchUpload = (id: string, patch: Partial<UploadTask>) => {
+    setUploads((prev) =>
+      prev.map((task) => (task.id === id ? { ...task, ...patch } : task)),
+    );
+  };
+
+  const removeUpload = (id: string) => {
+    setUploads((prev) => prev.filter((task) => task.id !== id));
+  };
+
+  const autoRemoveUpload = (id: string) => {
+    window.setTimeout(() => removeUpload(id), 3500);
+  };
+
+  const handleUpload = async (fileList: FileList | File[]) => {
+    if (view === "trash" || isSearchMode) {
+      setError("Go back to a folder to upload files.");
+      return;
+    }
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    setError(null);
+    const targetParentId = folderId;
+    const pending = files.map((file) => ({ taskId: localId(), file }));
+
+    setUploads((prev) => [
+      ...prev,
+      ...pending.map(({ taskId, file }) => ({
+        id: taskId,
+        name: file.name,
+        progress: 0,
+        status: "uploading" as const,
+      })),
+    ]);
+
+    for (const { taskId, file } of pending) {
+      try {
+        if (file.size <= 0) throw new Error("Empty files are not supported");
+        if (file.size > MAX_FILE_SIZE_BYTES) {
+          throw new Error(
+            `File exceeds the maximum allowed size (${formatBytes(MAX_FILE_SIZE_BYTES)})`,
+          );
+        }
+
+        const presign = await apiFetch<PresignUploadResponseDTO>(
+          "/files/upload/presign",
+          {
+            method: "POST",
+            body: {
+              name: file.name,
+              mimeType: file.type || "application/octet-stream",
+              size: file.size,
+              parentId: targetParentId,
+            },
+          },
+        );
+
+        await putToPresignedUrl(
+          presign.uploadUrl,
+          presign.headers,
+          file,
+          (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
+        );
+        patchUpload(taskId, { progress: 0.97 });
+
+        const sha256 = await sha256OfFile(file);
+        await apiFetch<FileEntryDTO>("/files/upload/complete", {
+          method: "POST",
+          body: { uploadId: presign.uploadId, ...(sha256 ? { sha256 } : {}) },
+        });
+
+        patchUpload(taskId, { progress: 1, status: "done" });
+        await refreshAfterMutation();
+        autoRemoveUpload(taskId);
+      } catch (err) {
+        patchUpload(taskId, { status: "error", error: getErrorMessage(err) });
+      }
+    }
+  };
+
+  const handleNewVersion = async (file: File, target: FileEntryDTO) => {
+    const taskId = localId();
+    const taskName = `${target.name} (new version)`;
+    setUploads((prev) => [
+      ...prev,
+      { id: taskId, name: taskName, progress: 0, status: "uploading" },
+    ]);
+
+    try {
+      if (file.size <= 0) throw new Error("Empty files are not supported");
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        throw new Error(
+          `File exceeds the maximum allowed size (${formatBytes(MAX_FILE_SIZE_BYTES)})`,
+        );
+      }
+
+      const presign = await apiFetch<PresignUploadResponseDTO>(
+        "/files/upload/presign",
+        {
+          method: "POST",
+          body: {
+            fileId: target.id,
+            name: target.name,
+            mimeType: file.type || target.mimeType || "application/octet-stream",
+            size: file.size,
+          },
+        },
+      );
+
+      await putToPresignedUrl(
+        presign.uploadUrl,
+        presign.headers,
+        file,
+        (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
+      );
+      patchUpload(taskId, { progress: 0.97 });
+
+      const sha256 = await sha256OfFile(file);
+      await apiFetch<FileEntryDTO>("/files/upload/complete", {
+        method: "POST",
+        body: { uploadId: presign.uploadId, ...(sha256 ? { sha256 } : {}) },
+      });
+
+      patchUpload(taskId, { progress: 1, status: "done" });
+      await refreshAfterMutation();
+      autoRemoveUpload(taskId);
+    } catch (err) {
+      patchUpload(taskId, { status: "error", error: getErrorMessage(err) });
+    }
+  };
+
+  const requestNewVersion = (target: FileEntryDTO) => {
+    versionTargetRef.current = target;
+    versionInputRef.current?.click();
+  };
+
+  // ---------- drag & drop ----------
+
+  const onDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!canUpload) return;
+    if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    setDragOver(true);
+  };
+
+  const onDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDragOver(false);
+    }
+  };
+
+  const onDrop = (event: DragEvent<HTMLElement>) => {
+    if (!canUpload) return;
+    event.preventDefault();
+    setDragOver(false);
+    if (event.dataTransfer.files?.length) void handleUpload(event.dataTransfer.files);
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    router.replace("/login/");
+  };
+
+  // ---------- derived ----------
+
+  const displayItems = isSearchMode ? searchResults : view === "trash" ? trashItems : items;
+  const isTrashView = view === "trash" && !isSearchMode;
+  const usagePercent =
+    usage && usage.quotaBytes > 0
+      ? Math.min(100, (usage.usedBytes / usage.quotaBytes) * 100)
+      : 0;
+  const usageBarColor =
+    usagePercent >= 95
+      ? "bg-rose-500"
+      : usagePercent >= 80
+        ? "bg-amber-400"
+        : "bg-gradient-to-r from-indigo-400 to-sky-400";
+
+  const title = isSearchMode
+    ? "Search results"
+    : view === "trash"
+      ? "Trash"
+      : breadcrumbs[breadcrumbs.length - 1]?.name ?? "My files";
+  const subtitle = isSearchMode
+    ? `${searchResults.length} ${searchResults.length === 1 ? "match" : "matches"} for “${searchQuery}”`
+    : view === "trash"
+      ? `${trashItems.length} ${trashItems.length === 1 ? "item" : "items"} · restore or delete permanently`
+      : `${items.length} ${items.length === 1 ? "item" : "items"}`;
+
+  // ---------- rendering helpers ----------
+
+  const actionButton = (
+    label: string,
+    icon: ReactNode,
+    onClick: () => void,
+    extra = "",
+  ) => (
+    <button
+      key={label}
+      type="button"
+      title={label}
+      aria-label={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
+      className={`${iconBtn} ${extra}`}
+    >
+      {icon}
+    </button>
+  );
+
+  const renderActions = (item: FileEntryDTO) => {
+    if (isTrashView) {
+      return (
+        <>
+          {actionButton("Restore", <RotateCcw className="h-4 w-4" />, () => void restoreEntry(item))}
+          {actionButton(
+            "Delete permanently",
+            <Trash2 className="h-4 w-4" />,
+            () => void deletePermanently(item),
+            "hover:bg-rose-50 hover:text-rose-600",
+          )}
+        </>
+      );
+    }
+
+    const buttons: ReactNode[] = [];
+
+    if (item.kind === "FOLDER") {
+      if (isSearchMode) {
+        buttons.push(
+          actionButton("Open folder", <FolderOpen className="h-4 w-4" />, () => openFolder(item.id)),
+        );
+      }
+    } else {
+      buttons.push(
+        actionButton("Download", <Download className="h-4 w-4" />, () => void downloadEntry(item)),
+        actionButton(
+          "New version",
+          <Upload className="h-4 w-4" />,
+          () => requestNewVersion(item),
+        ),
+        actionButton("Versions", <History className="h-4 w-4" />, () => setVersionsTarget(item)),
+      );
+    }
+
+    buttons.push(
+      actionButton("Move", <FolderInput className="h-4 w-4" />, () => setMoveTarget(item)),
+      actionButton("Rename", <Pencil className="h-4 w-4" />, () => {
+        setRenameError(null);
+        setRenameTarget(item);
+      }),
+      actionButton(
+        "Move to trash",
+        <Trash2 className="h-4 w-4" />,
+        () => void trashEntry(item),
+        "hover:bg-rose-50 hover:text-rose-600",
+      ),
+    );
+
+    return buttons;
+  };
+
+  const renderRow = (item: FileEntryDTO) => {
+    const isFolder = item.kind === "FOLDER";
+    const metaPrimary = isTrashView
+      ? `Deleted ${formatDate(item.deletedAt ?? item.updatedAt)}`
+      : isFolder
+        ? formatDate(item.updatedAt)
+        : formatBytes(item.size);
+    const metaSecondary = isTrashView
+      ? isFolder
+        ? "Folder"
+        : formatBytes(item.size)
+      : isFolder
+        ? "Folder"
+        : formatDate(item.updatedAt);
+
+    const onActivate = () => {
+      if (isTrashView) return;
+      if (isFolder) openFolder(item.id);
+      else void downloadEntry(item);
+    };
+
+    return (
+      <div
+        key={item.id}
+        className="group flex items-center gap-3 px-4 py-3 transition hover:bg-slate-50/80"
+      >
+        <button
+          type="button"
+          onClick={onActivate}
+          disabled={isTrashView}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none disabled:cursor-default"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100/80">
+            <FileTypeIcon item={item} size={20} />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-medium text-slate-800">
+              {item.name}
+            </span>
+            <span className="mt-0.5 block text-xs text-slate-400 sm:hidden">
+              {metaPrimary} · {metaSecondary}
+            </span>
+          </span>
+        </button>
+
+        <div className="hidden shrink-0 text-right sm:block">
+          <p className="text-xs font-medium text-slate-500">{metaPrimary}</p>
+          <p className="text-[11px] text-slate-400">{metaSecondary}</p>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">{renderActions(item)}</div>
+      </div>
+    );
+  };
+
+  const renderEmpty = () => {
+    if (isSearchMode) {
+      return (
+        <EmptyState
+          icon={<Search className="h-7 w-7 text-slate-400" />}
+          title={`No matches for “${searchQuery}”`}
+          text="Try a different file name or check the spelling."
+          action={
+            <button type="button" onClick={exitSearch} className={btnSecondary}>
+              <ArrowLeft className="h-4 w-4" /> Back to folder
+            </button>
+          }
+        />
+      );
+    }
+    if (view === "trash") {
+      return (
+        <EmptyState
+          icon={<Trash2 className="h-7 w-7 text-slate-400" />}
+          title="Trash is empty"
+          text="Items you delete show up here until you remove them permanently."
+        />
+      );
+    }
+    return (
+      <EmptyState
+        icon={<CloudUpload className="h-7 w-7 text-indigo-500" />}
+        title="This folder is empty"
+        text="Upload files or create a folder to get started. You can also drop files anywhere in this area."
+        action={
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className={btnPrimary}
+            >
+              <Upload className="h-4 w-4" /> Upload files
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFolderError(null);
+                setNewFolderOpen(true);
+              }}
+              className={btnSecondary}
+            >
+              <FolderPlus className="h-4 w-4" /> New folder
+            </button>
+          </div>
+        }
+      />
+    );
+  };
+
+  const sidebar = (
+    <div className="flex h-full flex-col gap-6 p-5">
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-sky-500 text-white shadow-lg shadow-indigo-950/40">
+          <Cloud className="h-5 w-5" />
+        </div>
+        <div>
+          <p className="text-base font-semibold tracking-tight text-white">Ulises</p>
+          <p className="text-[11px] text-slate-400">Personal cloud</p>
+        </div>
+      </div>
+
+      <div>
+        <label
+          htmlFor="workspace-select"
+          className="text-[11px] font-medium uppercase tracking-wider text-slate-500"
+        >
+          Workspace
+        </label>
+        <div className="mt-1.5 flex gap-1.5">
+          <div className="relative min-w-0 flex-1">
+            <select
+              id="workspace-select"
+              value={activeWorkspaceId ?? ""}
+              onChange={(event) => {
+                selectWorkspace(event.target.value);
+                setMobileNavOpen(false);
+              }}
+              className="w-full appearance-none truncate rounded-xl border border-white/10 bg-white/5 px-3 py-2 pr-8 text-sm font-medium text-slate-100 outline-none transition focus:border-indigo-400/60 focus:ring-2 focus:ring-indigo-400/20"
+            >
+              {workspaces.length === 0 && <option value="">No workspace</option>}
+              {workspaces.map((workspace) => (
+                <option key={workspace.id} value={workspace.id} className="bg-slate-900 text-slate-100">
+                  {workspace.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
+          <button
+            type="button"
+            title="New workspace"
+            aria-label="New workspace"
+            onClick={() => {
+              setWsError(null);
+              setNewWorkspaceOpen(true);
+              setMobileNavOpen(false);
+            }}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+        {activeWorkspace && (
+          <p className="mt-1.5 text-[11px] text-slate-500">
+            Signed in as <span className="text-slate-400">{activeWorkspace.role.toLowerCase()}</span>
+          </p>
+        )}
+      </div>
+
+      <nav className="space-y-1">
+        <button
+          type="button"
+          onClick={() => openFolder(null)}
+          className={`${sideNavBase} ${
+            view === "files" && !isSearchMode ? sideNavActive : sideNavIdle
+          }`}
+        >
+          <Cloud className="h-4.5 w-4.5" /> My files
+        </button>
+        <button
+          type="button"
+          onClick={openTrash}
+          className={`${sideNavBase} ${
+            view === "trash" && !isSearchMode ? sideNavActive : sideNavIdle
+          }`}
+        >
+          <Trash2 className="h-4.5 w-4.5" /> Trash
+        </button>
+      </nav>
+
+      <div className="mt-auto space-y-5">
+        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 font-medium text-slate-300">
+              <HardDrive className="h-3.5 w-3.5" /> Storage
+            </span>
+            {usage && (
+              <span className="text-slate-400">
+                {usagePercent > 0 && usagePercent < 1 ? "<1" : Math.round(usagePercent)}%
+              </span>
+            )}
+          </div>
+          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${usageBarColor}`}
+              style={{ width: `${usagePercent}%` }}
+            />
+          </div>
+          <p className="mt-2 text-[11px] text-slate-400">
+            {usage ? (
+              <>
+                <span className="font-medium text-slate-200">{formatBytes(usage.usedBytes)}</span> of{" "}
+                {formatBytes(usage.quotaBytes)} used
+              </>
+            ) : (
+              "Calculating usage…"
+            )}
+          </p>
+          {usage && (
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              {usage.fileCount} {usage.fileCount === 1 ? "file" : "files"} stored
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 border-t border-white/10 pt-4">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-sky-500 text-xs font-semibold text-white">
+            {initials(user?.name ?? "U")}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-slate-100">{user?.name}</p>
+            <p className="truncate text-xs text-slate-400">{user?.email}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            title="Sign out"
+            aria-label="Sign out"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-dvh w-full overflow-hidden bg-slate-50 text-slate-900">
+      {/* Sidebar desktop */}
+      <aside className="hidden w-72 shrink-0 flex-col bg-slate-950 md:flex">{sidebar}</aside>
+
+      {/* Drawer mobile */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <div
+            className="absolute inset-0 animate-fade-in bg-slate-900/50 backdrop-blur-sm"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] animate-fade-in bg-slate-950 shadow-2xl">
+            {sidebar}
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label="Close menu"
+              className="absolute right-3 top-5 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </aside>
+        </div>
+      )}
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 bg-white/85 px-3 backdrop-blur sm:px-5">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="Open menu"
+            className={`${iconBtn} md:hidden`}
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+
+          <div className="flex min-w-0 flex-1 items-center">
+            {isSearchMode ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <Search className="h-4 w-4 shrink-0 text-indigo-500" />
+                <span className="truncate text-sm font-medium text-slate-700">
+                  Results for “{searchQuery}”
+                </span>
+              </div>
+            ) : view === "trash" ? (
+              <div className="flex items-center gap-2">
+                <Trash2 className="h-4 w-4 shrink-0 text-slate-500" />
+                <span className="text-sm font-medium text-slate-700">Trash</span>
+              </div>
+            ) : (
+              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-0.5 text-sm">
+                {breadcrumbs.map((crumb, index) => {
+                  const isLast = index === breadcrumbs.length - 1;
+                  return (
+                    <div key={crumb.id ?? "root"} className="flex min-w-0 items-center gap-0.5">
+                      {index > 0 && <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-300" />}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isLast) openFolder(crumb.id);
+                        }}
+                        disabled={isLast}
+                        className={`flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 transition ${
+                          isLast
+                            ? "font-medium text-slate-800"
+                            : "text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                        }`}
+                      >
+                        {index === 0 && <Home className="h-3.5 w-3.5 shrink-0" />}
+                        <span className="max-w-[9rem] truncate sm:max-w-xs">{crumb.name}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </nav>
+            )}
+          </div>
+
+          <button
+            type="button"
+            title="Refresh"
+            aria-label="Refresh"
+            onClick={() => void refreshAfterMutation()}
+            className={iconBtn}
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </button>
+        </header>
+
+        <section
+          className="relative flex-1 overflow-y-auto"
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
+          {dragOver && (
+            <div className="pointer-events-none absolute inset-3 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-indigo-400 bg-indigo-50/90">
+              <div className="flex flex-col items-center gap-2 text-indigo-700">
+                <CloudUpload className="h-8 w-8" />
+                <p className="text-sm font-medium">Drop files to upload here</p>
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className="mx-4 mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 sm:mx-6">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p className="min-w-0 flex-1 break-words">{error}</p>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                aria-label="Dismiss error"
+                className="rounded-md p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3 px-4 pb-4 pt-5 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="truncate text-lg font-semibold tracking-tight text-slate-900">
+                  {title}
+                </h1>
+                {isSearchMode && (
+                  <button
+                    type="button"
+                    onClick={exitSearch}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" /> Back
+                  </button>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-xs text-slate-500">{subtitle}</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <form onSubmit={submitSearch} className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  placeholder="Search files…"
+                  aria-label="Search files"
+                  className={`${inputClass} py-2 pl-9 pr-16`}
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearchInput("");
+                      if (isSearchMode) exitSearch();
+                    }}
+                    className="absolute right-9 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  aria-label="Search"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+              </form>
+
+              {canUpload && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFolderError(null);
+                      setNewFolderOpen(true);
+                    }}
+                    className={btnSecondary}
+                  >
+                    <FolderPlus className="h-4 w-4" /> New folder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className={btnPrimary}
+                  >
+                    <Upload className="h-4 w-4" /> Upload files
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="px-4 pb-24 sm:px-6">
+            {loading ? (
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="divide-y divide-slate-100">
+                  {Array.from({ length: 5 }).map((_, index) => (
+                    <div key={index} className="flex items-center gap-3 px-4 py-4">
+                      <div className="h-10 w-10 animate-pulse rounded-xl bg-slate-100" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-3.5 w-1/3 animate-pulse rounded bg-slate-100" />
+                        <div className="h-3 w-1/5 animate-pulse rounded bg-slate-100" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : displayItems.length === 0 ? (
+              renderEmpty()
+            ) : (
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="divide-y divide-slate-100">
+                  {displayItems.map((item) => renderRow(item))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
+
+      {/* Painel de transferências */}
+      {uploads.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-40 w-[min(22rem,calc(100vw-2rem))] animate-scale-in rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
+          <div className="mb-2 flex items-center justify-between px-1">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Transfers
+            </p>
+            <span className="text-[11px] text-slate-400">
+              {uploads.filter((task) => task.status === "uploading").length} active
+            </span>
+          </div>
+          <ul className="max-h-56 space-y-1.5 overflow-y-auto">
+            {uploads.map((task) => (
+              <li key={task.id} className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="flex items-center gap-2">
+                  {task.status === "uploading" ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-500" />
+                  ) : task.status === "done" ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700">
+                    {task.name}
+                  </span>
+                  {task.status !== "uploading" && (
+                    <button
+                      type="button"
+                      aria-label="Dismiss upload"
+                      onClick={() => removeUpload(task.id)}
+                      className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                {task.status === "uploading" ? (
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-indigo-500 transition-all"
+                      style={{ width: `${Math.round(task.progress * 100)}%` }}
+                    />
+                  </div>
+                ) : task.status === "error" ? (
+                  <p className="mt-1 break-words text-[11px] text-rose-600">{task.error}</p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-emerald-600">Uploaded</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Inputs escondidos */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(event) => {
+          // Copia os ficheiros ANTES de limpar o input (reset invalida o FileList).
+          const files = event.target.files ? Array.from(event.target.files) : [];
+          event.target.value = "";
+          if (files.length) void handleUpload(files);
+        }}
+      />
+      <input
+        ref={versionInputRef}
+        type="file"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0] ?? null;
+          event.target.value = "";
+          const target = versionTargetRef.current;
+          if (file && target) void handleNewVersion(file, target);
+        }}
+      />
+
+      {/* Modais */}
+      <PromptModal
+        open={newFolderOpen}
+        title="New folder"
+        label="Folder name"
+        placeholder="e.g. Photos"
+        confirmLabel="Create folder"
+        busy={folderBusy}
+        error={folderError}
+        onClose={() => setNewFolderOpen(false)}
+        onSubmit={createFolder}
+      />
+
+      <PromptModal
+        open={!!renameTarget}
+        title="Rename"
+        label="New name"
+        initialValue={renameTarget?.name ?? ""}
+        confirmLabel="Rename"
+        busy={renameBusy}
+        error={renameError}
+        onClose={() => {
+          setRenameTarget(null);
+          setRenameError(null);
+        }}
+        onSubmit={renameEntry}
+      />
+
+      <PromptModal
+        open={newWorkspaceOpen}
+        title="New workspace"
+        label="Workspace name"
+        placeholder="e.g. Family"
+        confirmLabel="Create workspace"
+        busy={wsBusy}
+        error={wsError}
+        onClose={() => setNewWorkspaceOpen(false)}
+        onSubmit={createWorkspaceEntry}
+      />
+
+      <FolderPicker
+        open={!!moveTarget}
+        title={`Move “${moveTarget?.name ?? ""}”`}
+        excludeId={moveTarget?.id}
+        onClose={() => setMoveTarget(null)}
+        onSelect={moveEntry}
+      />
+
+      <VersionsModal file={versionsTarget} onClose={() => setVersionsTarget(null)} />
+    </div>
+  );
+}
+
+function EmptyState({
+  icon,
+  title,
+  text,
+  action,
+}: {
+  icon: ReactNode;
+  title: string;
+  text: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white/60 px-6 py-16 text-center">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100">
+        {icon}
+      </div>
+      <h2 className="mt-4 text-base font-semibold text-slate-800">{title}</h2>
+      <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">{text}</p>
+      {action && <div className="mt-5">{action}</div>}
+    </div>
+  );
+}

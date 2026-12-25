@@ -1,0 +1,165 @@
+import { inject, injectable } from "tsyringe";
+import { randomUUID } from "node:crypto";
+import type { FileEntryDTO } from "@ulises/shared";
+import { TOKENS } from "../../../../shared/container/tokens";
+import { requireTenantContext } from "../../../../shared/context/tenant.context";
+import { BadRequestError } from "../../../../shared/errors/http.errors";
+import { withTransaction } from "../../../../shared/prisma/transaction.manager";
+import { IFileEntryRepository } from "../../domain/repositories/IFileEntry.repository";
+import { IBlobRepository } from "../../domain/repositories/IBlob.repository";
+import { IFileVersionRepository } from "../../domain/repositories/IFileVersion.repository";
+import { IUploadSessionRepository } from "../../domain/repositories/IUploadSession.repository";
+import { IStorageService } from "../../domain/services/IStorage.service";
+import { Blob } from "../../domain/entities/Blob.entity";
+import { FileEntry } from "../../domain/entities/FileEntry.entity";
+import { FileVersion } from "../../domain/entities/FileVersion.entity";
+import { isSha256Hex } from "../../domain/utils/fileName.util";
+import {
+  EntryNotFoundError,
+  NameAlreadyExistsError,
+  NotAFileError,
+  UploadExpiredError,
+  UploadIncompleteError,
+  UploadSessionNotFoundError,
+} from "../../domain/errors/Filesystem.errors";
+import { toFileEntryResponse } from "../dtos/Filesystem.dto";
+
+export interface CompleteUploadDTO {
+  uploadId: string;
+  sha256?: string;
+}
+
+@injectable()
+export class CompleteUploadUseCase {
+  constructor(
+    @inject(TOKENS.IFileEntryRepository)
+    private readonly fileRepository: IFileEntryRepository,
+
+    @inject(TOKENS.IBlobRepository)
+    private readonly blobRepository: IBlobRepository,
+
+    @inject(TOKENS.IFileVersionRepository)
+    private readonly versionRepository: IFileVersionRepository,
+
+    @inject(TOKENS.IUploadSessionRepository)
+    private readonly uploadRepository: IUploadSessionRepository,
+
+    @inject(TOKENS.IStorageService)
+    private readonly storage: IStorageService,
+  ) {}
+
+  async execute(dto: CompleteUploadDTO): Promise<FileEntryDTO> {
+    const ctx = requireTenantContext();
+
+    const session = await this.uploadRepository.findById(dto.uploadId);
+    if (!session || !session.isPending() || session.userId !== ctx.userId) {
+      throw new UploadSessionNotFoundError();
+    }
+    if (session.isExpired()) throw new UploadExpiredError();
+
+    let sha256: string | null = null;
+    if (dto.sha256) {
+      if (!isSha256Hex(dto.sha256)) {
+        throw new BadRequestError("sha256 must be a 64-character hexadecimal string");
+      }
+      sha256 = dto.sha256.toLowerCase();
+    }
+
+    const objectInfo = await this.storage.head(session.storageKey);
+    if (!objectInfo) {
+      throw new UploadIncompleteError("Uploaded object was not found in storage");
+    }
+    if (objectInfo.size !== session.size) {
+      throw new UploadIncompleteError(
+        `Uploaded size (${objectInfo.size}) does not match declared size (${session.size})`,
+      );
+    }
+
+    // Dedupe opcional: se o cliente enviou sha256 e o workspace já tem este
+    // conteúdo, reutiliza o blob existente e descarta o objeto acabado de subir.
+    const existingBlob = sha256
+      ? await this.blobRepository.findBySha256(ctx.workspaceId, sha256)
+      : null;
+    const duplicateStorageKey = existingBlob ? session.storageKey : null;
+
+    const entry = await withTransaction(async () => {
+      const blob =
+        existingBlob ??
+        (await this.blobRepository.create(
+          new Blob(
+            randomUUID(),
+            ctx.workspaceId,
+            sha256,
+            session.size,
+            session.mimeType,
+            session.storageKey,
+            new Date(),
+          ),
+        ));
+
+      const now = new Date();
+      let result: FileEntry;
+
+      if (session.fileId) {
+        const target = await this.fileRepository.findActiveById(session.fileId);
+        if (!target) throw new EntryNotFoundError();
+        if (!target.isFile) throw new NotAFileError();
+
+        const nextVersion = target.version + 1;
+        target.setContent({
+          blobId: blob.id,
+          size: session.size,
+          mimeType: session.mimeType,
+          version: nextVersion,
+        });
+        result = await this.fileRepository.update(target);
+        await this.versionRepository.create(
+          new FileVersion(randomUUID(), result.id, blob.id, nextVersion, ctx.userId, now),
+        );
+      } else {
+        if (session.parentId) {
+          const parent = await this.fileRepository.findActiveById(session.parentId);
+          if (!parent || !parent.isFolder) {
+            throw new EntryNotFoundError("Parent folder not found");
+          }
+        }
+        const conflict = await this.fileRepository.findActiveSiblingByName(
+          session.parentId,
+          session.name,
+        );
+        if (conflict) throw new NameAlreadyExistsError(session.name);
+
+        result = await this.fileRepository.create(
+          new FileEntry(
+            randomUUID(),
+            ctx.workspaceId,
+            session.parentId,
+            session.name,
+            "FILE",
+            session.mimeType,
+            session.size,
+            blob.id,
+            1,
+            null,
+            ctx.userId,
+            now,
+            now,
+          ),
+        );
+        await this.versionRepository.create(
+          new FileVersion(randomUUID(), result.id, blob.id, 1, ctx.userId, now),
+        );
+      }
+
+      session.complete(now);
+      await this.uploadRepository.update(session);
+      return result;
+    });
+
+    if (duplicateStorageKey) {
+      await this.storage.delete(duplicateStorageKey).catch(() => undefined);
+    }
+
+    return toFileEntryResponse(entry);
+  }
+}

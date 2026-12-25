@@ -1,0 +1,29 @@
+{
+  "name": "ulises",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ulises — personal cloud & file explorer (web, desktop, mobile)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build -w @ulises/shared",
+    "dev:api": "npm run dev -w @ulises/api",
+    "dev:web": "npm run dev -w @ulises/web",
+    "dev": "npm run build:shared && concurrently -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
+    "build": "npm run build:shared && npm run build -w @ulises/api && npm run build -w @ulises/web",
+    "lint": "npm run lint -w @ulises/api && npm run lint -w @ulises/web",
+    "typecheck": "npm run typecheck -w @ulises/api && npm run typecheck -w @ulises/web",
+    "test": "npm run test -w @ulises/api && npm run test -w @ulises/shared",
+    "mobile:web": "npm run build -w @ulises/web",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:generate": "npm run db:generate -w @ulises/api",
+    "db:migrate": "npm run db:migrate -w @ulises/api",
+    "mobile:sync": "npm run sync -w @ulises/mobile"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

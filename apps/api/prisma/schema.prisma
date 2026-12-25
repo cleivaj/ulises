@@ -1,0 +1,150 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships   WorkspaceMember[]
+  sessions      Session[]
+  ownedFiles    FileEntry[]       @relation("FileOwner")
+  fileVersions  FileVersion[]
+  ownedWorkspaces Workspace[]     @relation("WorkspaceOwner")
+}
+
+model Session {
+  id           String   @id
+  userId       String
+  refreshToken String
+  isActive     Boolean  @default(true)
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  lastUsedAt   DateTime @default(now())
+  ipAddress    String?
+  userAgent    String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Workspace {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  ownerId     String
+  quotaBytes  BigInt   @default(10737418240)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner          User             @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members        WorkspaceMember[]
+  blobs          Blob[]
+  files          FileEntry[]
+  uploadSessions UploadSession[]
+
+  @@index([ownerId])
+}
+
+model WorkspaceMember {
+  workspaceId String
+  userId      String
+  role        String   @default("MEMBER")
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+}
+
+model Blob {
+  id          String   @id @default(uuid())
+  workspaceId String
+  sha256      String?
+  size        BigInt
+  mimeType    String
+  storageKey  String
+  createdAt   DateTime @default(now())
+
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  files     FileEntry[]
+  versions  FileVersion[]
+
+  @@unique([workspaceId, sha256])
+  @@index([workspaceId])
+}
+
+model FileEntry {
+  id          String    @id @default(uuid())
+  workspaceId String
+  parentId    String?
+  ownerId     String
+  name        String
+  kind        String
+  mimeType    String?
+  size        BigInt    @default(0)
+  blobId      String?
+  version     Int       @default(1)
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workspace Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  parent    FileEntry?    @relation("FileTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  FileEntry[]   @relation("FileTree")
+  owner     User          @relation("FileOwner", fields: [ownerId], references: [id])
+  blob      Blob?         @relation(fields: [blobId], references: [id])
+  versions  FileVersion[]
+
+  @@index([workspaceId, parentId])
+  @@index([workspaceId, deletedAt])
+  @@index([blobId])
+}
+
+model FileVersion {
+  id        String   @id @default(uuid())
+  fileId    String
+  blobId    String
+  version   Int
+  createdBy String
+  createdAt DateTime @default(now())
+
+  file   FileEntry @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  blob   Blob      @relation(fields: [blobId], references: [id])
+  author User      @relation(fields: [createdBy], references: [id])
+
+  @@unique([fileId, version])
+  @@index([fileId])
+}
+
+model UploadSession {
+  id          String    @id @default(uuid())
+  workspaceId String
+  userId      String
+  fileId      String?
+  parentId    String?
+  name        String
+  mimeType    String
+  size        BigInt
+  storageKey  String
+  status      String    @default("PENDING")
+  createdAt   DateTime  @default(now())
+  expiresAt   DateTime
+  completedAt DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+}

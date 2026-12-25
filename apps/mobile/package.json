@@ -1,0 +1,22 @@
+{
+  "name": "@ulises/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ulises mobile shell — Capacitor wrapper around apps/web static export",
+  "scripts": {
+    "build:web": "npm run build -w @ulises/web",
+    "sync": "npm run build:web && cap sync",
+    "add:android": "cap add android",
+    "add:ios": "cap add ios",
+    "open:android": "cap open android",
+    "open:ios": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}

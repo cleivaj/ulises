@@ -1,0 +1,231 @@
+# Ulises
+
+**Your personal cloud.** A file explorer for web, desktop and mobile — built as a real
+multi-tenant product from day one.
+
+| Name | What it is |
+| --- | --- |
+| **Ulises** | The product and the clients (web PWA, mobile shell, desktop later) |
+| **Olimpo** | The backend platform (Express + TypeScript + DDD API) |
+| **Ítaca** | The storage/backup layer (S3-compatible: Cloudflare R2 in production, MinIO in dev) |
+
+Phase 0 delivers the full vertical slice: accounts, workspaces, a virtual file tree,
+presigned uploads/downloads, versions, trash/restore and a responsive web UI wrapped by
+Capacitor for mobile. See [ARCHITECTURE.md](./ARCHITECTURE.md) and [ROADMAP.md](./ROADMAP.md).
+
+## Monorepo layout
+
+```
+ulises/
+├── apps/
+│   ├── api/         Olimpo API — Express 5 + TypeScript + DDD, Prisma 7 + Postgres, S3/R2
+│   ├── web/         Next.js 16 static export + Tailwind 4 + React 19
+│   └── mobile/      Capacitor 9 shell (wraps apps/web/out — no duplicated UI)
+├── packages/
+│   └── shared/      @ulises/shared — DTOs, limits and constants shared by API and web
+├── docker-compose.yml   Postgres 16 (host :5433) + MinIO (:9000 API, :9001 console)
+├── ARCHITECTURE.md
+├── ROADMAP.md
+└── README.md
+```
+
+## Tech stack
+
+- **Runtime**: Node.js 22+ (developed on Node 26), npm workspaces (no pnpm required)
+- **API**: Express 5, TypeScript 6, `tsyringe` DI, Zod 4 validation, Prisma 7 (`prisma-client-js`
+  + `@prisma/adapter-pg`), PostgreSQL 16, AWS SDK v3 (S3-compatible)
+- **Web**: Next.js 16 App Router (`output: "export"`), React 19, Tailwind CSS 4, `lucide-react`
+- **Mobile**: Capacitor 9 (Android/iOS) reusing the same web bundle
+- **Storage**: Cloudflare R2 (S3 API) in production; MinIO locally
+
+## Quick start
+
+Prerequisites: Node 22+, npm 10+, Docker with Compose.
+
+```bash
+# 1. Install dependencies (all workspaces)
+npm install
+
+# 2. Start Postgres (:5433) and MinIO (:9000 / console :9001)
+npm run db:up
+
+# 3. Environment files
+cp apps/api/.env.example apps/api/.env          # already created in local dev
+cp apps/web/.env.example apps/web/.env.local    # already created in local dev
+
+# 4. Build the shared contracts package (API and web import its dist/)
+npm run build:shared
+
+# 5. Apply database migrations (prisma migrate dev)
+npm run db:migrate
+
+# 6. Run API (:3001) and web (:3000) together
+npm run dev
+```
+
+Open http://localhost:3000, create an account and start uploading. The API health check is
+`GET http://localhost:3001/api/v1/health`. MinIO console: http://localhost:9001
+(`ulises` / `ulises123`).
+
+> **Note on MinIO image:** MinIO stopped publishing official Docker Hub images in 2025, so
+> `docker-compose.yml` uses the community mirror `pgsty/minio` / `pgsty/mc` (same binaries).
+> Anything S3-compatible works — point `STORAGE_*` at R2, LocalStack, SeaweedFS, etc.
+
+## Environment variables
+
+### `apps/api/.env`
+
+| Variable | Description |
+| --- | --- |
+| `NODE_ENV` | `development` / `production` / `test` |
+| `PORT` | API port (default `3001`) |
+| `DATABASE_URL` | Postgres connection string (compose exposes `localhost:5433`) |
+| `JWT_SECRET` | HMAC secret for access tokens — use a long random value in production |
+| `STORAGE_ENDPOINT` | S3 endpoint (`http://localhost:9000` for MinIO, `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` for R2) |
+| `STORAGE_REGION` | `us-east-1` for MinIO, `auto` for R2 |
+| `STORAGE_BUCKET` | Bucket name (`ulises`) |
+| `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | S3 credentials / R2 API token |
+| `STORAGE_FORCE_PATH_STYLE` | `true` for MinIO, `false` for R2 |
+| `FRONT_URL` | Web origin (reserved for links/emails; CORS reflects the request origin) |
+
+### `apps/web/.env.local`
+
+| Variable | Description |
+| --- | --- |
+| `NEXT_PUBLIC_API_URL` | Base API URL **including** `/api/v1` (default `http://localhost:3001/api/v1`). Inlined at build time. |
+
+## Using Cloudflare R2 in production
+
+1. Create an R2 bucket (e.g. `ulises`) and an R2 API token with **Object Read & Write**.
+2. Set `STORAGE_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com`,
+   `STORAGE_REGION=auto`, `STORAGE_FORCE_PATH_STYLE=false`, bucket and token keys.
+3. Configure **bucket CORS** so the browser can `PUT` directly to presigned URLs and follow
+   download redirects:
+
+```json
+[
+  {
+    "AllowedOrigins": [
+      "http://localhost:3000",
+      "https://app.your-domain.com",
+      "capacitor://localhost",
+      "https://localhost"
+    ],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+4. Tunnel/upload flow: the API signs a `PUT` with the declared `Content-Type`; the client
+   **must send the exact headers returned by `/files/upload/presign`** when performing the
+   `PUT`, then call `/files/upload/complete` with the `uploadId` (and optionally the file's
+   SHA-256 for deduplication inside the workspace).
+
+Uploads go **directly from client to storage** (no file bytes pass through the API); the
+API only issues short-lived presigned URLs (15 min upload / 10 min download) and verifies
+the object with `HeadObject` on completion.
+
+## API overview (all routes under `/api/v1`)
+
+Responses use the envelope `{ message, payload }` on success and
+`{ message, errorCode, ok: false }` on errors. Zod validation failures return `400` with
+`{ message, errors, details, ok: false }`.
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/health` | — | Liveness probe |
+| `POST` | `/auth/register` | — | Creates user + personal workspace + session; returns access/refresh tokens |
+| `POST` | `/auth/login` | — | Email/password login |
+| `POST` | `/auth/refresh` | — | Rotates the opaque refresh token (reuse revokes the session) |
+| `POST` | `/auth/logout` | — | Deactivates the session for a refresh token |
+| `GET` | `/auth/me` | Bearer | Current user |
+| `GET` | `/workspaces` | Bearer | Workspaces the user belongs to (with role) |
+| `POST` | `/workspaces` | Bearer | Creates a workspace (owner membership) |
+| `GET` | `/files?parentId=` | Bearer + workspace | Lists a folder + breadcrumbs |
+| `GET` | `/files/trash` | Bearer + workspace | Trash roots (items whose parent isn't trashed) |
+| `GET` | `/files/search?q=&limit=` | Bearer + workspace | Case-insensitive name search (active items) |
+| `GET` | `/files/usage` | Bearer + workspace | Used bytes, quota and file count (includes trash) |
+| `POST` | `/files/folders` | Bearer + workspace | Creates a folder |
+| `PATCH` | `/files/:id` | Bearer + workspace | Rename and/or move (validates cycles/collisions) |
+| `DELETE` | `/files/:id` | Bearer + workspace | Moves item + active subtree to trash |
+| `POST` | `/files/:id/restore` | Bearer + workspace | Restores same-timestamp subtree; orphaned roots go to workspace root |
+| `DELETE` | `/files/:id/permanent` | Bearer + workspace | Permanently deletes a trashed subtree and unreferenced blobs |
+| `POST` | `/files/upload/presign` | Bearer + workspace | New file upload **or** new version when `fileId` is provided |
+| `POST` | `/files/upload/complete` | Bearer + workspace | Verifies object size, optional SHA-256 dedupe, commits entry/version |
+| `GET` | `/files/:id/download` | Bearer + workspace | Presigned download URL (attachment disposition) |
+| `GET` | `/files/:id/versions` | Bearer + workspace | Version history with blob metadata |
+
+**Workspace context** is required on `/files/*`: send `X-Workspace-Id: <uuid>` (or use
+`/workspaces/:workspaceId/...` / `?workspaceId=`). Requests without a valid membership get
+`403 WORKSPACE_CONTEXT`.
+
+## Scripts (repo root)
+
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Runs API (nodemon + ts-node) and web (Next dev) concurrently |
+| `npm run dev:api` / `npm run dev:web` | Each side individually |
+| `npm run build` | Builds `@ulises/shared`, API (`prisma generate && tsc`) and web (`out/`) |
+| `npm run build:shared` | Compiles `packages/shared` to `dist/` (needed before API/web dev) |
+| `npm test` | API unit tests (Jest) + shared tests (`node --test`) |
+| `npm run typecheck` / `npm run lint` | TypeScript checks for API and web |
+| `npm run db:up` / `npm run db:down` | Start/stop Postgres + MinIO |
+| `npm run db:migrate` | `prisma migrate dev` |
+| `npm run db:generate` | Regenerate Prisma Client into `apps/api/src/generated/prisma` |
+| `npm run mobile:sync` | Rebuilds web and copies `out/` into the Capacitor project |
+
+## Mobile (Capacitor)
+
+The mobile app is the **same** web frontend packaged in a native WebView:
+
+```bash
+# One-time, on a machine with Android Studio / Xcode:
+npm run add:android -w @ulises/mobile
+npm run add:ios -w @ulises/mobile
+
+# After every frontend change:
+npm run mobile:sync
+
+# Open the native project:
+npm run open:android -w @ulises/mobile
+npm run open:ios -w @ulises/mobile
+```
+
+Remember that `NEXT_PUBLIC_API_URL` is compiled into the bundle at build time — for a
+device build it must point to an API reachable from the phone (LAN IP or HTTPS domain), not
+`localhost`, and the storage bucket CORS must allow the Capacitor origins
+(`capacitor://localhost`, `https://localhost`).
+
+## Tests & quality
+
+```bash
+npm test                          # Jest unit tests (API) + node:test (shared)
+npm run typecheck                 # tsc --noEmit for API and web
+npm run build                     # full production build (shared + API + static web)
+```
+
+Jest covers domain utilities, tenant scoping logic, error envelope and HTTP smoke routes
+without a database. `prisma migrate dev` and a full curl/HTTP smoke flow (register →
+workspace → folder → presign → PUT to MinIO → complete → download → versions → trash →
+restore → permanent delete → refresh rotation/logout) were verified end-to-end against
+the local Docker stack.
+
+## Design decisions at a glance
+
+- **TypeScript backend** with DDD layering reused from the `omni` patterns, `tsyringe` DI
+  and Zod. Rust is reserved for future worker/hot-path services, not Phase 0.
+- **Tenant isolation at the data-access layer**: an `AsyncLocalStorage` context plus a
+  Prisma client extension automatically injects `workspaceId` into every tenant-scoped
+  query; use cases never trust client-provided workspace ids beyond membership validation.
+- **Storage abstraction**: one S3 driver works with MinIO (dev) and Cloudflare R2 (prod) by
+  changing environment variables only.
+- **Virtual folders + blobs + versions**: folders/files share `FileEntry`; content lives in
+  content-addressed-by-upload `Blob`s; every content change appends a `FileVersion`.
+- **Static web export**: the same Next.js build serves as a CDN-deployed SPA/PWA and as the
+  Capacitor `webDir`, avoiding a duplicated mobile codebase.
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for details and [ROADMAP.md](./ROADMAP.md) for
+what comes next.
