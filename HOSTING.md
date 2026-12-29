@@ -1,0 +1,157 @@
+# Hosting runbook (PC pessoal + Cloudflare Tunnel + R2)
+
+Produção do Ulises em casa, para uso pessoal/familiar:
+
+```
+Browser / App Capacitor
+   │  HTTPS
+   ▼
+Cloudflare Edge (https://ulises.cleiva.dev)
+   │  Cloudflare Tunnel (cloudflared; outbound-only, sem portas abertas)
+   ▼
+Caddy 127.0.0.1:8080  (contentor ulises-prod-caddy)
+   ├── /api/*  → api:3001   (Olimpo)
+   └── resto   → apps/web/out (export estático do Next)
+           │
+           ├── postgres + redis (rede interna Docker, sem portas publicadas)
+           ├── worker (thumbnails + manutenção)
+           └── Cloudflare R2 (ficheiros/thumbnails via presigned URLs)
+```
+
+- **Domínio:** `ulises.cleiva.dev` (DNS CNAME criado pelo Cloudflare Tunnel).
+- **Túnel:** `ulises` na Zero Trust; Public Hostname tem de apontar para
+  **`http://localhost:8080`** (HTTP, não HTTPS — o Caddy interno não tem TLS).
+- **Storage:** bucket R2 `ulises`; credenciais em `apps/api/.env` (`STORAGE_*`).
+- **Segredos de produção:** `.env` na raiz (gitignored, `chmod 600`) com
+  `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `PROD_JWT_SECRET`, `FRONT_URL`,
+  `CORS_ORIGINS`, `TUNNEL_TOKEN`. Modelo em `.env.prod.example`.
+
+## Ficheiros
+
+| Ficheiro | Função |
+| --- | --- |
+| `docker-compose.prod.yml` | Stack de produção (projeto Compose `ulises-prod`, isolado do dev) |
+| `deploy/Caddyfile` | Caddy interno: `/api/*` → API, restante → `apps/web/out` |
+| `apps/api/Dockerfile` | Imagem da API/worker (Node 24, poppler-utils, ffmpeg via `@ffmpeg-installer`) |
+| `scripts/deploy/build-web.sh <domínio>` | Compila o web com `NEXT_PUBLIC_API_URL=https://<domínio>/api/v1` |
+| `scripts/deploy/up.sh` | Deploy completo: web + imagem + migrações + up |
+| `scripts/mobile/sync.sh` | Recompila web para o domínio e faz `cap sync` |
+| `scripts/mobile/build-apk.sh` | Compila `app-debug.apk` (requer Android SDK) |
+
+## Operação diária (scripts em `~/scripts`)
+
+```bash
+~/scripts/ulises-start.sh     # ligar tudo (espera que a API fique healthy)
+~/scripts/ulises-stop.sh      # parar (preserva dados)
+~/scripts/ulises-restart.sh   # reiniciar
+~/scripts/ulises-status.sh    # contentores + checks local e público
+~/scripts/ulises-logs.sh      # logs em follow (ou: ulises-logs.sh api 200)
+~/scripts/ulises-deploy.sh    # após alterações de código (rebuild + migrações)
+```
+
+Os contentores têm `restart: unless-stopped` e o Docker está `enabled` no systemd:
+num arranque normal do PC a stack deve voltar sozinha. Os scripts servem para
+controlo manual e recuperação.
+
+> **Nota:** os scripts `~/scripts/ulises-*.sh` são locais desta máquina (não
+> versionados no repositório). Este runbook é a referência para os recriar.
+
+## Atualizar a aplicação (após alterações no código)
+
+```bash
+cd ~/Documentos/Code/ulises
+git pull                                   # se aplicável
+~/scripts/ulises-deploy.sh                 # compila web+imagem, migra, sobe
+~/scripts/ulises-status.sh
+```
+
+`up.sh` usa `FRONT_URL` do `.env` para recompilar o web; as migrações correm via
+`prisma migrate deploy` na imagem construída.
+
+## Backup da base de dados
+
+Os ficheiros estão no R2 (durável); a base de dados (utilizadores, árvore de
+ficheiros, versões, partilhas, logs) está no volume `ulises-prod_ulises_prod_pgdata`.
+
+```bash
+# dump comprimido para ~/backups
+mkdir -p ~/backups
+docker exec ulises-prod-postgres pg_dump -U ulises -d ulises -Fc \
+  > ~/backups/ulises-$(date +%Y%m%d-%H%M%S).dump
+
+# restaurar (exemplo, para uma base vazia):
+# docker exec -i ulises-prod-postgres pg_restore -U ulises -d ulises --clean --if-exists \
+#   < ~/backups/ulises-....dump
+```
+
+Guarda cópias também fora do PC (por exemplo no próprio R2, noutro bucket
+privado) e testa um restauro de vez em quando.
+
+## Cloudflare (dashboard) — configuração necessária
+
+### Tunnel
+1. Zero Trust → Networks → Tunnels → `ulises` → **Public Hostname**
+2. `Subdomain: ulises`, `Domain: cleiva.dev`, `Path:` vazio
+3. `Service: HTTP` → `URL: localhost:8080`
+4. Guardar. O DNS fica `CNAME ulises.cleiva.dev → <UUID>.cfargotunnel.com`
+   (proxied; não usar registo A para o IP de casa).
+
+### R2 (bucket `ulises`)
+- **CORS** (Settings → CORS Policy): origens `https://ulises.cleiva.dev`,
+  `https://localhost` (Android Capacitor), `capacitor://localhost` (iOS),
+  `http://localhost`; métodos `GET`, `PUT`, `HEAD`; AllowedHeaders `Content-Type`;
+  ExposeHeaders `ETag`.
+  (Pode ser aplicada via S3 `PutBucketCorsCommand` com as credenciais R2; foi o
+  que fizemos.)
+- **Object lifecycle rule:** abortar uploads multipart incompletos após 1 dia.
+- Token R2 com Object Read & Write restrito ao bucket `ulises`.
+
+### CORS da API
+`CORS_ORIGINS` no `.env` da raiz inclui:
+`https://ulises.cleiva.dev,https://localhost,capacitor://localhost,http://localhost`
+(web + app Android/iOS + dev local). Depois de alterar: `~/scripts/ulises-start.sh`
+ou `docker compose -f docker-compose.prod.yml up -d api`.
+
+## Mobile (Capacitor / APK)
+
+Pré-requisitos para compilar:
+1. **Android Studio** (inclui SDK + JBR 21). Em Arch, não está no repositório
+   oficial: descarrega o tar.gz de https://developer.android.com/studio, extrai
+   para `~/android-studio` e abre uma vez para instalar o SDK em `~/Android/Sdk`.
+   (Alternativa: SDK command-line tools + `jdk21-openjdk`; o Java 27 do sistema
+   não é recomendado para o Gradle/AGP.)
+2. Projeto Android já gerado em `apps/mobile/android` (pasta gitignored) via
+   `npm run add:android -w @ulises/mobile`.
+
+Fluxo:
+```bash
+# sincronizar web (com o domínio de produção) + plugins Capacitor
+npm run mobile:sync                    # = scripts/mobile/sync.sh + cap sync
+
+# compilar APK debug (detecta ~/Android/Sdk e ~/android-studio/jbr)
+bash scripts/mobile/build-apk.sh
+# APK: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+O web deteta a plataforma nativa (`apps/web/src/lib/platform.ts`):
+- downloads e PDF abrem no browser do sistema / Custom Tab (`@capacitor/browser`);
+- downloads de ZIP/blob na app nativa são gravados na cache e abertos na share
+  sheet (`@capacitor/filesystem` + `@capacitor/share`);
+- previews de imagem/vídeo/áudio/texto usam URLs pré-assinados do R2 (CORS acima).
+
+A APK v0.1 é **Cloud-only** (explorador Ulises). A área **Local** (gestor de
+ficheiros do dispositivo + transferências para a cloud) requer acesso nativo ao
+filesystem (SAF no Android / document picker no iOS) e está planeada como marco
+seguinte.
+
+## Troubleshooting
+
+| Sintoma | Causa provável / solução |
+| --- | --- |
+| `502` em `https://ulises.cleiva.dev` | Tunnel Public Hostname com `https://localhost:8080`; mudar para `http://localhost:8080` |
+| `404` no site mas API OK | Caddy com bind mount preso a `apps/web/out` apagado; montar `apps/web` (já corrigido) e recrear Caddy: `docker compose -f docker-compose.prod.yml up -d --force-recreate caddy` |
+| Uploads falham no browser/app | CORS do bucket R2 sem a origem (`https://ulises.cleiva.dev` ou `https://localhost`/`capacitor://localhost`) |
+| Login falha / erros 401 | Confirmar `JWT_SECRET` consistente entre api e worker (vem do `.env` raiz) e relógio do sistema |
+| Contentores não voltam após reboot | `systemctl status docker`; `~/scripts/ulises-start.sh`; logs com `~/scripts/ulises-logs.sh` |
+| Thumbnails de PDF falham | `pdftoppm` em falta na imagem (Dockerfile instala `poppler-utils`) |

@@ -75,6 +75,7 @@ import {
   sha256OfFile,
 } from "@/lib/api";
 import { formatBytes, formatDate, initials, localId } from "@/lib/format";
+import { openDownloadUrl } from "@/lib/platform";
 import {
   btnPrimary,
   btnSecondary,
@@ -541,7 +542,7 @@ export function Explorer() {
     try {
       setError(null);
       const data = await apiFetch<DownloadUrlDTO>(`/files/${item.id}/download`);
-      window.open(data.url, "_blank", "noopener,noreferrer");
+      await openDownloadUrl(data.url);
     } catch (err) {
       setError(getErrorMessage(err));
     }

@@ -1,11 +1,12 @@
 "use client";
 
-import { Download, FileQuestion, Loader2 } from "lucide-react";
+import { Download, FileQuestion, FileText, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FileEntryDTO, PreviewUrlDTO } from "@ulises/shared";
 import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { btnPrimary } from "@/lib/styles";
+import { isNativePlatform, openPreviewUrl } from "@/lib/platform";
+import { btnPrimary, btnSecondary } from "@/lib/styles";
 import { Modal } from "./Modal";
 
 type PreviewKind = "image" | "video" | "audio" | "pdf" | "text" | "other";
@@ -52,6 +53,11 @@ export function PreviewModal({
   const [text, setText] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
   const [textLoading, setTextLoading] = useState(false);
+  const [native, setNative] = useState(false);
+
+  useEffect(() => {
+    setNative(isNativePlatform());
+  }, []);
 
   const kind: PreviewKind = file ? classify(file) : "other";
 
@@ -151,13 +157,36 @@ export function PreviewModal({
                 </audio>
               </div>
             )}
-            {kind === "pdf" && (
-              <iframe
-                src={url}
-                title={file.name}
-                className="h-[68vh] w-full rounded-lg border border-slate-200 bg-white"
-              />
-            )}
+            {kind === "pdf" &&
+              (native ? (
+                <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+                  <FileText className="h-10 w-10 text-slate-300" />
+                  <p className="text-sm font-medium text-slate-700">
+                    PDF preview is not available inside the app
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Open it in your browser or download it to your device.
+                  </p>
+                  <div className="mt-2 flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void openPreviewUrl(url)}
+                      className={btnSecondary}
+                    >
+                      Open PDF in browser
+                    </button>
+                    <button type="button" onClick={() => onDownload(file)} className={btnPrimary}>
+                      <Download className="h-4 w-4" /> Download
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <iframe
+                  src={url}
+                  title={file.name}
+                  className="h-[68vh] w-full rounded-lg border border-slate-200 bg-white"
+                />
+              ))}
             {kind === "text" &&
               (textLoading ? (
                 <div className="flex items-center gap-2 py-12 text-sm text-slate-400">

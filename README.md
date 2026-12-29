@@ -334,6 +334,20 @@ endpoints (presign/parts/complete/abort) to 600 requests / 15 min; responses inc
 | `npm run db:generate` | Regenerate Prisma Client into `apps/api/src/generated/prisma` |
 | `npm run mobile:sync` | Rebuilds web and copies `out/` into the Capacitor project |
 
+## Hosting (produção)
+
+A stack de produção para uso pessoal (PC + Cloudflare Tunnel + R2 + Caddy) está
+em `docker-compose.prod.yml`, `deploy/Caddyfile` e `apps/api/Dockerfile`, com
+deploy reproduzível em `scripts/deploy/up.sh` e runbook completo em
+[HOSTING.md](./HOSTING.md). Resumo do dia a dia (scripts locais em `~/scripts`):
+
+```bash
+~/scripts/ulises-start.sh      # ligar
+~/scripts/ulises-stop.sh       # desligar
+~/scripts/ulises-status.sh     # estado + checks
+~/scripts/ulises-deploy.sh     # após alterações de código (rebuild + migrações)
+```
+
 ## Mobile (Capacitor)
 
 The mobile app is the **same** web frontend packaged in a native WebView:

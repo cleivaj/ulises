@@ -111,7 +111,9 @@ services:
       - "127.0.0.1:8080:8080"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./apps/web/out:/srv/web:ro
+      # Monta a pasta pai (apps/web) porque o `next build` recria `out/`; montar
+      # `out/` diretamente deixava o bind mount preso a um diretório apagado.
+      - ./apps/web:/srv/web-app:ro
       - ulises_prod_caddy_data:/data
       - ulises_prod_caddy_config:/config
     depends_on:

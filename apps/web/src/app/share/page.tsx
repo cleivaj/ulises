@@ -21,6 +21,7 @@ import type {
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { API_URL, ApiError, apiFetch, getErrorMessage } from "@/lib/api";
 import { parseContentDispositionFilename, triggerBlobDownload } from "@/lib/download";
+import { openDownloadUrl } from "@/lib/platform";
 import { formatBytes, formatDate } from "@/lib/format";
 import { btnPrimary, btnSecondary, inputClass, labelClass } from "@/lib/styles";
 
@@ -222,14 +223,7 @@ export default function SharePage() {
         `/public/shares/${encodeURIComponent(token)}/download${qs}`,
         { auth: false, workspace: false, headers: { "X-Share-Token": accessToken } },
       );
-      const anchor = document.createElement("a");
-      anchor.href = data.url;
-      anchor.download = data.fileName;
-      anchor.rel = "noopener";
-      anchor.style.display = "none";
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
+      await openDownloadUrl(data.url);
       if (downloadsRemaining !== null) {
         applyRemaining(Math.max(0, downloadsRemaining - 1));
       }
@@ -264,7 +258,7 @@ export default function SharePage() {
       const blob = await res.blob();
       const fileName =
         parseContentDispositionFilename(res.headers.get("content-disposition")) ?? "share.zip";
-      triggerBlobDownload(blob, fileName);
+      await triggerBlobDownload(blob, fileName);
       if (downloadsRemaining !== null) {
         applyRemaining(Math.max(0, downloadsRemaining - 1));
       }

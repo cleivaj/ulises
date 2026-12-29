@@ -1,45 +1,79 @@
 # Ulises Mobile (Capacitor)
 
-This app does **not** contain a separate frontend. It is a Capacitor 9 shell that embeds
-the static export produced by `apps/web` (`../web/out`).
+App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
+a **mesma** do site, sem duplicação. Estado atual: **v0.1 Cloud-only** (login,
+explorador, upload, previews, versões, partilhas, lixeira).
 
-## Prerequisites
+## Pré-requisitos
 
-- Android: Android Studio + JDK 17+
-- iOS: macOS + Xcode 16+
+- Android: Android Studio (SDK + JBR 21). Em Arch Linux: descarregar o tar.gz de
+  https://developer.android.com/studio e extrair para `~/android-studio`; abrir
+  uma vez para instalar o SDK em `~/Android/Sdk`. (O Java 27 do sistema não é
+  recomendado para o Gradle/AGP.)
+- iOS (opcional): macOS + Xcode 16+.
 
-## Generate the native projects (one time)
+## Configuração
+
+`capacitor.config.ts`:
+- `appId: com.ulises.app`, `appName: Ulises`
+- `webDir: ../web/out`
+- `server.androidScheme: "https"` → a WebView Android corre em `https://localhost`
+
+Origens CORS necessárias (já incluídas no `.env.prod.example` e no bucket R2):
+- API `CORS_ORIGINS`: `https://ulises.cleiva.dev,https://localhost,capacitor://localhost,http://localhost`
+- R2 CORS: `https://ulises.cleiva.dev`, `https://localhost` (Android), `capacitor://localhost` (iOS)
+
+Plugins Capacitor usados pelo web (`apps/web` + `apps/mobile`):
+- `@capacitor/browser` — abrir downloads/PDF no browser do sistema (Custom Tabs)
+- `@capacitor/filesystem` + `@capacitor/share` — guardar ZIP/blob na cache da app e abrir a share sheet nativa
+- `@capacitor/core`
+
+## Gerar o projeto nativo (uma vez)
 
 ```bash
-# from the repo root
+# na raiz do repositório
 npm install
-npm run build:shared
-npm run add:android -w @ulises/mobile   # creates apps/mobile/android
-npm run add:ios -w @ulises/mobile       # creates apps/mobile/ios (macOS only)
+npm run add:android -w @ulises/mobile   # cria apps/mobile/android (gitignored)
+npm run add:ios -w @ulises/mobile       # macOS apenas
 ```
 
-`android/` and `ios/` are gitignored.
-
-## Sync the web build into the shell
+## Sincronizar o web com o domínio de produção
 
 ```bash
-npm run mobile:sync      # builds @ulises/web and runs `cap sync`
+npm run mobile:sync
 ```
 
-## Open native IDE
+`scripts/mobile/sync.sh` lê `FRONT_URL` do `.env` da raiz, recompila o web com
+`NEXT_PUBLIC_API_URL=https://<domínio>/api/v1`, e corre `npx cap sync`.
+
+## Compilar a APK
 
 ```bash
-npm run open:android -w @ulises/mobile
-npm run open:ios -w @ulises/mobile
+bash scripts/mobile/build-apk.sh
+# APK debug: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## Important notes
+O script deteta `~/Android/Sdk` e `~/android-studio/jbr` (ou `JAVA_HOME`).
+Para distribuição fora de debug seria preciso criar uma keystore e assinar uma
+release (`assembleRelease`), ou usar o Android Studio → Build → Generate Signed APK.
 
-- `NEXT_PUBLIC_API_URL` is inlined into the web bundle at build time. For a device build
-  point it at an API reachable from the device (LAN IP or HTTPS domain), e.g.
-  `NEXT_PUBLIC_API_URL=https://api.example.com/api/v1 npm run mobile:sync`.
-- The API must allow the Capacitor origins in CORS and the storage bucket must allow
-  `PUT/GET/HEAD` from `capacitor://localhost` and `https://localhost` (see the root
-  README's R2 CORS section).
-- Use HTTPS in production; Android blocks cleartext HTTP by default (`useCleartextTraffic`
-  is only for local testing).
+## Comportamento na WebView
+
+- `apps/web/src/lib/platform.ts` deteta `Capacitor.isNativePlatform()`.
+- Downloads de ficheiros (URLs pré-assinados com `Content-Disposition: attachment`)
+  abrem no browser do sistema via `@capacitor/browser`.
+- Previews de PDF: a WebView Android não tem leitor de PDF embutido; o modal
+  mostra "Open PDF in browser" / Download em vez de `<iframe>`.
+- Downloads de ZIP/blob (pastas e links de partilha) são gravados em
+  `Directory.Cache` e abertos na share sheet nativa (Guardar em Ficheiros, etc.).
+- Uploads usam o `<input type="file">` da WebView (picker nativo) e vão direto
+  para o R2 (precisa CORS com `https://localhost` / `capacitor://localhost`).
+
+## Próximo marco (v0.2 — Híbrida, planeado)
+
+- Tabs **Cloud** | **Local** e painel de transferências.
+- Área Local: navegação de ficheiros do dispositivo via Storage Access Framework
+  (Android) / UIDocumentPicker (iOS), com um pequeno plugin nativo Capacitor.
+- Transferências Local → Cloud e Cloud → Local com progresso/pausa/retry.
+- Depois: cache offline/pin, backup automático de pastas e uploads em background.

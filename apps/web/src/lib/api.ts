@@ -216,7 +216,7 @@ export async function downloadFromApi(path: string, fallbackName: string): Promi
   const blob = await res.blob();
   const fileName =
     parseContentDispositionFilename(res.headers.get("content-disposition")) ?? fallbackName;
-  triggerBlobDownload(blob, fileName);
+  await triggerBlobDownload(blob, fileName);
 }
 
 /** PUT direto para o URL pré-assinado do storage, com progresso (XHR). */
