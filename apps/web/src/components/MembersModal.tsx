@@ -20,6 +20,7 @@ import {
 } from "@ulises/shared";
 import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatBytes, formatDate, initials } from "@/lib/format";
+import { publicAppLink } from "@/lib/links";
 import {
   btnPrimary,
   btnSecondary,
@@ -222,11 +223,9 @@ export function MembersModal({
         `/workspaces/${workspace.id}/invitations`,
         { method: "POST", body: { email, role: inviteRole } },
       );
-      const url =
-        payload.url ??
-        (payload.token
-          ? `${window.location.origin}/invite/?token=${encodeURIComponent(payload.token)}`
-          : "");
+      const url = payload.token
+        ? publicAppLink(payload.url, `/invite/?token=${encodeURIComponent(payload.token)}`)
+        : "";
       setCreatedInvite({ url, email: payload.email });
       setInviteEmail("");
       const list = await apiFetch<WorkspaceInvitationDTO[]>(

@@ -20,6 +20,7 @@ import type {
 } from "@ulises/shared";
 import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { publicAppLink } from "@/lib/links";
 import {
   btnPrimary,
   btnSecondary,
@@ -44,8 +45,8 @@ const ACTION_LABELS: Record<ShareAccessAction, { label: string; className: strin
   ZIP: { label: "ZIP download", className: "bg-indigo-50 text-indigo-700" },
 };
 
-function publicShareUrl(token: string): string {
-  return `${window.location.origin}/share/?t=${encodeURIComponent(token)}`;
+function publicShareUrl(token: string, serverUrl?: string): string {
+  return publicAppLink(serverUrl, `/share/?t=${encodeURIComponent(token)}`);
 }
 
 function shareStatus(share: ShareLinkDTO): "active" | "revoked" | "expired" {
@@ -168,7 +169,10 @@ export function ShareModal({
         },
       });
       if (!payload.token) throw new Error("The server did not return a share token");
-      setCreated({ url: publicShareUrl(payload.token), expiresAt: payload.expiresAt });
+      setCreated({
+        url: publicShareUrl(payload.token, payload.url),
+        expiresAt: payload.expiresAt,
+      });
       setPassword("");
       setMaxDownloads("");
       await loadShares(item.id);

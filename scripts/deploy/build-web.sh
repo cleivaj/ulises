@@ -16,5 +16,6 @@ cd "$ROOT"
 npm run build:shared
 
 API_URL="https://${DOMAIN}/api/v1"
-echo "A compilar apps/web com NEXT_PUBLIC_API_URL=${API_URL}"
-NEXT_PUBLIC_API_URL="${API_URL}" npm run build -w @ulises/web
+FRONT_URL="https://${DOMAIN}"
+echo "A compilar apps/web com NEXT_PUBLIC_API_URL=${API_URL} NEXT_PUBLIC_FRONT_URL=${FRONT_URL}"
+NEXT_PUBLIC_API_URL="${API_URL}" NEXT_PUBLIC_FRONT_URL="${FRONT_URL}" npm run build -w @ulises/web
