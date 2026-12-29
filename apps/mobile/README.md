@@ -1,7 +1,7 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.6.0 Híbrida + offline + PDF in-app (Cloud/Local/Offline) + share sheet + perfil/tema**
+a **mesma** do site, sem duplicação. Estado atual: **v0.6.1 Híbrida + offline + PDF in-app (Cloud/Local/Offline) + share sheet + perfil/tema + APK self-hosted**
 — login, explorador Cloud, previews, versões, partilhas, lixeira, gestor de
 ficheiros locais com **All files access** (armazenamento interno + SD card),
 transferências Local ↔ Cloud (ficheiros e pastas recursivas), copiar/mover/criar/
@@ -234,6 +234,16 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
 - **Visualizador de PDF nativo também para Local files e Offline:** tocar num
   `.pdf` local/offline abre o mesmo viewer in-app (PdfRenderer); continua a haver
   “Open with app” e “Share” no modal.
+
+## Marco v0.6.1 — Atualizações servidas pelo próprio Express
+
+- `GET /api/v1/mobile/apk` (público): o Express descarrega a APK da release
+  GitHub, mantém cache em memória por build e serve-a com `Content-Type`
+  `application/vnd.android.package-archive` e `Content-Disposition` — o
+  browser/WebView do telemóvel já não é redirecionado para o GitHub nem pede
+  login.
+- `/api/v1/mobile/latest` devolve `apkUrl = <FRONT_URL>/api/v1/mobile/apk`;
+  o botão APK do site e o banner de update usam esse URL.
 
 ## Próximos passos (planeado)
 

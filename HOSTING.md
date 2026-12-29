@@ -161,7 +161,9 @@ atualiza raiz, `apps/*`, `packages/*` e `package-lock.json`). O Android deriva
 `build.gradle` gerado no `sync.sh`.
 
 Dentro da app Android, `MobileUpdatePrompt` consulta `GET /api/v1/mobile/latest`
-ao abrir e ao voltar do background (e a cada 30 min). Se o `versionCode` da
+ao abrir e ao voltar do background (e a cada 30 min). A APK é descarregada do
+próprio domínio (`GET /api/v1/mobile/apk`, servido pelo Express com cache em
+memória da release GitHub) — o telemóvel nunca precisa de login do GitHub. Se o `versionCode` da
 release `android-latest` for maior que o instalado, aparece um banner com
 "Download update" (abre o APK no browser do sistema para instalar por cima).
 
@@ -209,7 +211,7 @@ abrem no browser do sistema (`@capacitor/browser`); ZIPs/blobs na app são grava
 na cache e abertos na share sheet (`@capacitor/filesystem` + `@capacitor/share`).
 As safe areas Android são tratadas pelo plugin core `SystemBars` (`insetsHandling:
 "css"` + variáveis `--safe-top/--safe-bottom` em `globals.css`). O service worker
-PWA fica desligado dentro da app nativa. A APK v0.6.0 é **Híbrida + offline + PDF in-app (Cloud/Local/Offline) + share sheet + perfil/tema**:
+PWA fica desligado dentro da app nativa. A APK v0.6.1 é **Híbrida + offline + PDF in-app (Cloud/Local/Offline) + share sheet + perfil/tema**:
 o plugin nativo `LocalFiles` (`apps/mobile/native/android/LocalFilesPlugin.java`,
 copiado/registado pelo `patch-android.mjs`) usa **All files access**
 (`MANAGE_EXTERNAL_STORAGE`) para listar automaticamente armazenamento interno e

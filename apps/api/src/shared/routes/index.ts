@@ -4,7 +4,7 @@ import workspaceRoutes from "../../modules/Workspace/presentation/routes/workspa
 import invitationRoutes from "../../modules/Workspace/presentation/routes/invitation.routes";
 import filesystemRoutes from "../../modules/Filesystem/presentation/routes/filesystem.routes";
 import publicShareRoutes from "../../modules/Filesystem/presentation/routes/publicShare.routes";
-import { getLatestAndroidRelease } from "../utils/githubRelease.util";
+import { getLatestAndroidApk, getLatestAndroidRelease } from "../utils/githubRelease.util";
 import { createRateLimiter } from "../middleware/rateLimit.middleware";
 
 const router = Router();
@@ -27,6 +27,21 @@ router.get("/mobile/latest", mobileLatestLimiter, async (_req, res, next) => {
   try {
     const payload = await getLatestAndroidRelease();
     res.status(200).json({ message: null, payload });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Download direto da APK Android servida pelo próprio Express (sem GitHub
+// login/redirect no browser do telemóvel). Cache em memória por build.
+router.get("/mobile/apk", async (_req, res, next) => {
+  try {
+    const apk = await getLatestAndroidApk();
+    res.setHeader("Content-Type", apk.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${apk.fileName}"`);
+    res.setHeader("Content-Length", String(apk.data.length));
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).end(apk.data);
   } catch (error) {
     next(error);
   }

@@ -1,16 +1,17 @@
+/** Base pública do web (definida no build com NEXT_PUBLIC_FRONT_URL). */
+export const FRONT_URL = (process.env.NEXT_PUBLIC_FRONT_URL ?? "").replace(/\/+$/, "");
+
 /**
- * Link estável para o APK Android mais recente (release rolling `android-latest`
- * publicada pelo workflow `.github/workflows/mobile-build.yml`).
- * Pode ser sobrescrito em build com NEXT_PUBLIC_ANDROID_APK_URL.
+ * Link estável para a APK Android mais recente: servida pelo próprio Express
+ * (`GET /api/v1/mobile/apk`), que faz proxy/cache da release GitHub — evita
+ * login/redirect do GitHub no telemóvel. Pode ser sobrescrito em build com
+ * NEXT_PUBLIC_ANDROID_APK_URL.
  */
 export const ANDROID_APK_URL =
   process.env.NEXT_PUBLIC_ANDROID_APK_URL ||
-  "https://github.com/cleivaj/ulises/releases/download/android-latest/Ulises.apk";
+  (FRONT_URL ? `${FRONT_URL}/api/v1/mobile/apk` : "/api/v1/mobile/apk");
 
 export const ANDROID_RELEASES_URL = "https://github.com/cleivaj/ulises/releases";
-
-/** Base pública do web (definida no build com NEXT_PUBLIC_FRONT_URL). */
-export const FRONT_URL = (process.env.NEXT_PUBLIC_FRONT_URL ?? "").replace(/\/+$/, "");
 
 /**
  * Link público (partilhas/convites): usa sempre o URL devolvido pela API

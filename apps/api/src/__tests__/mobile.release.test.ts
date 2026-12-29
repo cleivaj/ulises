@@ -1,12 +1,19 @@
 import request from "supertest";
 import { createApp } from "../app";
 
-describe("GET /api/v1/mobile/latest (metadados da APK Android)", () => {
+describe("GET /api/v1/mobile/latest + /mobile/apk", () => {
   const app = createApp();
   const originalFetch = global.fetch;
+  const originalFrontUrl = process.env.FRONT_URL;
+
+  beforeEach(() => {
+    process.env.FRONT_URL = "https://ulises.cleiva.dev";
+  });
 
   afterEach(() => {
     global.fetch = originalFetch;
+    if (originalFrontUrl === undefined) delete process.env.FRONT_URL;
+    else process.env.FRONT_URL = originalFrontUrl;
   });
 
   it("lê latest.json diretamente da release android-latest (sem API GitHub)", async () => {
@@ -38,12 +45,46 @@ describe("GET /api/v1/mobile/latest (metadados da APK Android)", () => {
       payload: {
         version: "0.2.0",
         build: 2000,
-        apkUrl: "https://github.com/cleivaj/ulises/releases/download/android-latest/Ulises.apk",
+        apkUrl: "https://ulises.cleiva.dev/api/v1/mobile/apk",
         notes: "APK Android v0.2.0 (build 2000)",
         publishedAt: "2026-12-29T11:43:43.814Z",
       },
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: "follow" });
+  });
+
+  it("serve a APK pelo próprio Express em /mobile/apk", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/latest.json")) {
+        return new Response(
+          JSON.stringify({ version: "0.6.0", build: 6000, publishedAt: "2026-12-29T16:19:12.704Z" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === "https://github.com/cleivaj/ulises/releases/download/android-latest/Ulises.apk") {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "Content-Type": "application/vnd.android.package-archive" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await request(app)
+      .get("/api/v1/mobile/apk")
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => callback(null, Buffer.concat(chunks)));
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toContain("application/vnd.android.package-archive");
+    expect(res.headers["content-disposition"]).toMatch(/filename="Ulises-[^"]+\.apk"/);
+    expect(Buffer.from(res.body).equals(Buffer.from([1, 2, 3, 4]))).toBe(true);
   });
 });
