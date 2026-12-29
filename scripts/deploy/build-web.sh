@@ -12,6 +12,9 @@ fi
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
+# @ulises/shared tem de estar compilado antes do build do web (CI/fresh clone).
+npm run build:shared
+
 API_URL="https://${DOMAIN}/api/v1"
 echo "A compilar apps/web com NEXT_PUBLIC_API_URL=${API_URL}"
 NEXT_PUBLIC_API_URL="${API_URL}" npm run build -w @ulises/web

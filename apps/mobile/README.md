@@ -4,13 +4,19 @@ App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a U
 a **mesma** do site, sem duplicação. Estado atual: **v0.1 Cloud-only** (login,
 explorador, upload, previews, versões, partilhas, lixeira).
 
-## Pré-requisitos
+## Build no GitHub Actions (recomendado — sem Android Studio)
 
-- Android: Android Studio (SDK + JBR 21). Em Arch Linux: descarregar o tar.gz de
-  https://developer.android.com/studio e extrair para `~/android-studio`; abrir
-  uma vez para instalar o SDK em `~/Android/Sdk`. (O Java 27 do sistema não é
-  recomendado para o Gradle/AGP.)
-- iOS (opcional): macOS + Xcode 16+.
+`.github/workflows/mobile-build.yml` compila a APK no runner (Node 24, Java 21,
+Android SDK 37), gerando `apps/mobile/android` e correndo `scripts/mobile/sync.sh`
+com `FRONT_URL` (repo variable `ULISES_FRONT_URL`, default
+`https://ulises.cleiva.dev`). Acciona em Actions → "Mobile build (Android APK)" →
+Run workflow, ou push para `main`/`master`; tags `v*` ou `publish_release` criam
+GitHub Release. A APK fica no artifact `ulises-android` (`Ulises-<versão>-debug.apk`).
+
+A build local é opcional: precisa de JDK 21 + Android SDK (Android Studio ou
+command-line tools); `scripts/mobile/build-apk.sh` deteta `~/Android/Sdk` e
+`~/android-studio/jbr`. O Java 27 do sistema não é recomendado para Gradle/AGP.
+iOS (opcional): macOS + Xcode 16+.
 
 ## Configuração
 
@@ -40,11 +46,13 @@ npm run add:ios -w @ulises/mobile       # macOS apenas
 ## Sincronizar o web com o domínio de produção
 
 ```bash
-npm run mobile:sync
+npm run mobile:sync                                      # lê FRONT_URL do .env
+FRONT_URL=https://ulises.cleiva.dev bash scripts/mobile/sync.sh   # CI / sem .env
 ```
 
-`scripts/mobile/sync.sh` lê `FRONT_URL` do `.env` da raiz, recompila o web com
-`NEXT_PUBLIC_API_URL=https://<domínio>/api/v1`, e corre `npx cap sync`.
+`scripts/mobile/sync.sh` compila o shared + web com
+`NEXT_PUBLIC_API_URL=https://<domínio>/api/v1`, cria `android/` se não existir
+(`cap add android`) e corre `npx cap sync android`.
 
 ## Compilar a APK
 

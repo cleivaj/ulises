@@ -114,36 +114,40 @@ ou `docker compose -f docker-compose.prod.yml up -d api`.
 
 ## Mobile (Capacitor / APK)
 
-Pré-requisitos para compilar:
-1. **Android Studio** (inclui SDK + JBR 21). Em Arch, não está no repositório
-   oficial: descarrega o tar.gz de https://developer.android.com/studio, extrai
-   para `~/android-studio` e abre uma vez para instalar o SDK em `~/Android/Sdk`.
-   (Alternativa: SDK command-line tools + `jdk21-openjdk`; o Java 27 do sistema
-   não é recomendado para o Gradle/AGP.)
-2. Projeto Android já gerado em `apps/mobile/android` (pasta gitignored) via
-   `npm run add:android -w @ulises/mobile`.
+A APK pode ser compilada no **GitHub Actions** (`.github/workflows/mobile-build.yml`),
+sem precisar de Android Studio na máquina local — o projeto `apps/mobile/android` é
+gerado no runner, o web é compilado com `FRONT_URL` (`https://ulises.cleiva.dev` ou
+repository variable `ULISES_FRONT_URL`) e o Gradle produz a APK debug.
 
-Fluxo:
+```text
+Actions → "Mobile build (Android APK)" → Run workflow
+  (ou push para main/master; tags v* e "publish_release" criam GitHub Release)
+→ artifact `ulises-android` (dist/Ulises-<versão>-debug.apk)
+```
+
+O workflow corre `npm ci`, instala Android SDK API 37 + build-tools 37.0.0 (mesmo
+esquema do `omni_apk`), executa `scripts/mobile/sync.sh` e `./gradlew assembleDebug`.
+
+### Compilar localmente (opcional, sem Android Studio)
+
+Precisas apenas de **JDK 21** + **Android command-line tools** (não é obrigatório o
+IDE). O `scripts/mobile/build-apk.sh` deteta `~/Android/Sdk` e `~/android-studio/jbr`
+(ou `JAVA_HOME`). Se preferires o IDE: descarrega o tar.gz de
+https://developer.android.com/studio, extrai para `~/android-studio` e abre uma vez
+para instalar o SDK (o Java 27 do sistema não é recomendado para Gradle/AGP).
+
 ```bash
-# sincronizar web (com o domínio de produção) + plugins Capacitor
-npm run mobile:sync                    # = scripts/mobile/sync.sh + cap sync
-
-# compilar APK debug (detecta ~/Android/Sdk e ~/android-studio/jbr)
-bash scripts/mobile/build-apk.sh
-# APK: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+npm run add:android -w @ulises/mobile   # só se apps/mobile/android não existir
+npm run mobile:sync                     # = scripts/mobile/sync.sh (web prod + cap sync)
+bash scripts/mobile/build-apk.sh        # assembleDebug → app-debug.apk
 adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-O web deteta a plataforma nativa (`apps/web/src/lib/platform.ts`):
-- downloads e PDF abrem no browser do sistema / Custom Tab (`@capacitor/browser`);
-- downloads de ZIP/blob na app nativa são gravados na cache e abertos na share
-  sheet (`@capacitor/filesystem` + `@capacitor/share`);
-- previews de imagem/vídeo/áudio/texto usam URLs pré-assinados do R2 (CORS acima).
-
-A APK v0.1 é **Cloud-only** (explorador Ulises). A área **Local** (gestor de
-ficheiros do dispositivo + transferências para a cloud) requer acesso nativo ao
-filesystem (SAF no Android / document picker no iOS) e está planeada como marco
-seguinte.
+O web deteta a plataforma nativa (`apps/web/src/lib/platform.ts`): downloads e PDF
+abrem no browser do sistema (`@capacitor/browser`); ZIPs/blobs na app são gravados
+na cache e abertos na share sheet (`@capacitor/filesystem` + `@capacitor/share`).
+A APK v0.1 é **Cloud-only**; a área **Local** (ficheiros do dispositivo +
+transferências) é o próximo marco.
 
 ## Troubleshooting
 

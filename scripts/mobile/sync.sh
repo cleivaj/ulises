@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# Reconstrói o export web apontado ao domínio público (FRONT_URL do .env) e
-# sincroniza-o com o projeto Capacitor (apps/mobile).
+# Reconstrói o export web apontado ao domínio público e sincroniza o projeto
+# Capacitor Android (cria apps/mobile/android se ainda não existir).
+#
+# Domínio: 1º argumento > variável FRONT_URL > linha FRONT_URL do .env da raiz.
+# Uso local:  npm run mobile:sync
+# Uso CI:     FRONT_URL=https://ulises.cleiva.dev bash scripts/mobile/sync.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
-if [ ! -f .env ]; then
-  echo "Falta o .env da raiz (FRONT_URL). Copia .env.prod.example para .env." >&2
-  exit 1
+FRONT_URL="${1:-${FRONT_URL:-}}"
+if [ -z "${FRONT_URL:-}" ] && [ -f .env ]; then
+  FRONT_URL="$(grep -E '^FRONT_URL=' .env | head -1 | cut -d= -f2- | tr -d '"')"
 fi
-
-FRONT_URL="$(grep -E '^FRONT_URL=' .env | head -1 | cut -d= -f2- | tr -d '"')"
 if [ -z "${FRONT_URL:-}" ]; then
-  echo "FRONT_URL não definido no .env da raiz" >&2
+  echo "FRONT_URL não definido (argumento, variável de ambiente ou .env da raiz)." >&2
   exit 1
 fi
 
@@ -23,6 +25,10 @@ DOMAIN="${DOMAIN%%/*}"
 
 bash scripts/deploy/build-web.sh "${DOMAIN}"
 
-echo "==> cap sync (apps/mobile)"
+echo "==> Capacitor: sincronizar Android"
 cd "$ROOT/apps/mobile"
-npx cap sync
+if [ ! -d android ]; then
+  echo "==> apps/mobile/android não existe; a criar com 'cap add android'"
+  npx cap add android
+fi
+npx cap sync android
