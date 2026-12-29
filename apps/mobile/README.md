@@ -1,9 +1,11 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.1.1 Cloud-only** (login,
-explorador, upload, previews, versões, partilhas, lixeira) com safe areas Android
-e verificação automática de atualizações (APK sideload, sem Play Store).
+a **mesma** do site, sem duplicação. Estado atual: **v0.2.0 Híbrida (Cloud +
+Local)** — login, explorador Cloud, previews, versões, partilhas, lixeira,
+ficheiros locais via Storage Access Framework (SAF), transferências Local ↔ Cloud,
+safe areas Android e verificação automática de atualizações (APK sideload, sem
+Play Store).
 
 ## Build no GitHub Actions (recomendado — sem Android Studio)
 
@@ -110,10 +112,27 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
 - Uploads usam o `<input type="file">` da WebView (picker nativo) e vão direto
   para o R2 (precisa CORS com `https://localhost` / `capacitor://localhost`).
 
-## Próximo marco (v0.2 — Híbrida, planeado)
+## Marco v0.2 — Híbrida (Cloud + Local)
 
-- Tabs **Cloud** | **Local** e painel de transferências.
-- Área Local: navegação de ficheiros do dispositivo via Storage Access Framework
-  (Android) / UIDocumentPicker (iOS), com um pequeno plugin nativo Capacitor.
-- Transferências Local → Cloud e Cloud → Local com progresso/pausa/retry.
-- Depois: cache offline/pin, backup automático de pastas e uploads em background.
+- Sidebar com **My files** (Cloud) e **Local files** (só Android; na web mostra
+  aviso para instalar a APK).
+- **Local files** usa o plugin nativo `LocalFiles` (SAF/`ACTION_OPEN_DOCUMENT_TREE`)
+  definido em `apps/mobile/native/android/LocalFilesPlugin.java` e injetado no
+  projeto gerado pelo `scripts/mobile/patch-android.mjs` (o `android/` é gitignored).
+  - "Add folder" / "Choose folder on device" pede uma pasta ao Android; a permissão
+    fica persistida entre arranques (só as pastas escolhidas ficam acessíveis).
+  - Navegar pastas, criar pasta, renomear, apagar (recursivo) e remover acesso.
+  - Selecionar ficheiros com checkboxes / "Select all files" → **Upload to Cloud** →
+    escolher pasta de destino no Cloud (FolderPicker) → upload em streaming
+    (single PUT ou multipart, com o mesmo painel de transferências/pausa/retry).
+  - No Cloud, cada ficheiro tem **Save to device** → escolher pasta local →
+    download em streaming para o SAF (nome único se já existir).
+- Plugin Java faz streaming direto `content://` → URL pré-assinado (PUT) e
+  URL → `DocumentFile` (GET), sem carregar o ficheiro inteiro em memória.
+- `patch-android.mjs` também adiciona `androidx.documentfile:documentfile:1.0.1`,
+  copia o Java e regista `LocalFilesPlugin` no `MainActivity`.
+
+## Próximos passos (planeado)
+
+- Upload recursivo de pastas locais inteiras e ZIP de pastas Cloud → Local.
+- Cache offline/pin, backup automático de pastas e uploads em background.

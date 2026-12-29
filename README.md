@@ -372,6 +372,14 @@ device build it must point to an API reachable from the phone (LAN IP or HTTPS d
 `localhost`, and the storage bucket CORS must allow the Capacitor origins
 (`capacitor://localhost`, `https://localhost`).
 
+**Hybrid Local files (Android):** the sidebar has **Local files** next to **My
+files** (Cloud). Grant access to a folder via Android SAF (Storage Access
+Framework), browse/manage local files, select files and **Upload to Cloud**
+(streaming single or multipart upload), and use **Save to device** on cloud files
+to download them into a granted local folder. The native plugin lives in
+`apps/mobile/native/android/LocalFilesPlugin.java` and is injected into the
+generated Android project by `scripts/mobile/patch-android.mjs`.
+
 **Versioning & updates:** `package.json` is the single source of truth
 (`npm run version:bump -- patch|minor|major|x.y.z`). The Android app checks
 `GET /api/v1/mobile/latest` on launch/resume against the rolling `android-latest`

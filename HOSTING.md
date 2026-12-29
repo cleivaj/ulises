@@ -209,8 +209,12 @@ abrem no browser do sistema (`@capacitor/browser`); ZIPs/blobs na app são grava
 na cache e abertos na share sheet (`@capacitor/filesystem` + `@capacitor/share`).
 As safe areas Android são tratadas pelo plugin core `SystemBars` (`insetsHandling:
 "css"` + variáveis `--safe-top/--safe-bottom` em `globals.css`). O service worker
-PWA fica desligado dentro da app nativa. A APK v0.1 é **Cloud-only**; a área
-**Local** (ficheiros do dispositivo + transferências) é o próximo marco (v0.2).
+PWA fica desligado dentro da app nativa. A APK v0.2 é **Híbrida (Cloud + Local)**:
+o plugin nativo `LocalFiles` (`apps/mobile/native/android/LocalFilesPlugin.java`,
+copiado/registado pelo `patch-android.mjs`) usa o Storage Access Framework para
+gerir pastas locais (criar/renomear/apagar), fazer upload Local → Cloud em
+streaming e **Save to device** Cloud → Local. O utilizador escolhe as pastas a
+que dá acesso; não são pedidas permissões amplas de armazenamento.
 
 ## Troubleshooting
 

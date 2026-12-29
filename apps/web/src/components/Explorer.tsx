@@ -24,6 +24,7 @@ import {
   FolderOpen,
   FolderPlus,
   HardDrive,
+  HardDriveDownload,
   History,
   Home,
   Loader2,
@@ -62,6 +63,8 @@ import { useAuth } from "./AuthProvider";
 import { FileThumbnail } from "./FileThumbnail";
 import { FolderPicker } from "./FolderPicker";
 import { MembersModal } from "./MembersModal";
+import { LocalExplorer } from "./LocalExplorer";
+import { LocalFolderPicker } from "./LocalFolderPicker";
 import { ApkDownloadLink } from "./ApkDownloadLink";
 import { PreviewModal } from "./PreviewModal";
 import { PromptModal } from "./PromptModal";
@@ -78,13 +81,18 @@ import {
 import { formatBytes, formatDate, initials, localId } from "@/lib/format";
 import { nativePlatform, openDownloadUrl, setSystemBarsStyle } from "@/lib/platform";
 import {
+  isLocalFilesAvailable,
+  localFiles,
+  type LocalEntry,
+} from "@/lib/localFiles";
+import {
   btnPrimary,
   btnSecondary,
   iconBtn,
   inputClass,
 } from "@/lib/styles";
 
-type View = "files" | "trash";
+type View = "files" | "trash" | "local";
 
 type UploadTaskStatus = "uploading" | "paused" | "done" | "error";
 
@@ -110,9 +118,38 @@ interface UploadTarget {
   mimeType?: string | null;
 }
 
+interface UploadSource {
+  kind: "file" | "local";
+  name: string;
+  size: number;
+  mimeType: string;
+  file?: File;
+  uri?: string;
+}
+
 interface RetryableUpload {
-  file: File;
+  source: UploadSource;
   target: UploadTarget;
+}
+
+function sourceFromFile(file: File): UploadSource {
+  return {
+    kind: "file",
+    name: file.name,
+    size: file.size,
+    mimeType: file.type || "application/octet-stream",
+    file,
+  };
+}
+
+function sourceFromLocalEntry(entry: LocalEntry): UploadSource {
+  return {
+    kind: "local",
+    name: entry.name,
+    size: entry.size,
+    mimeType: entry.mimeType || "application/octet-stream",
+    uri: entry.uri,
+  };
 }
 
 interface ActiveUploadSession {
@@ -180,6 +217,19 @@ export function Explorer() {
   const [uploads, setUploads] = useState<UploadTask[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saveTarget, setSaveTarget] = useState<FileEntryDTO | null>(null);
+  const [localAvailable, setLocalAvailable] = useState(false);
+
+  useEffect(() => {
+    setLocalAvailable(isLocalFilesAvailable());
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   // Status bar: ícones escuros no ecrã claro; claros quando o drawer escuro abre.
   useEffect(() => {
@@ -351,7 +401,10 @@ export function Explorer() {
     const ctx = contextRef.current;
     if (ctx.searchQuery !== null) await executeSearch(ctx.searchQuery);
     else if (ctx.view === "trash") await loadTrash();
-    else await loadFolder(ctx.folderId);
+    else if (ctx.view === "local") {
+      await loadUsage();
+      return;
+    } else await loadFolder(ctx.folderId);
     await loadUsage();
   }, [loadFolder, loadTrash, loadUsage, executeSearch]);
 
@@ -422,6 +475,17 @@ export function Explorer() {
     setMobileNavOpen(false);
     void loadTrash();
     void loadUsage();
+  };
+
+  const openLocal = () => {
+    setSearchQuery(null);
+    setSearchInput("");
+    setSearchResults([]);
+    setSearchTotal(0);
+    setMobileNavOpen(false);
+    setError(null);
+    setNotice(null);
+    setView("local");
   };
 
   const submitSearch = (event: FormEvent) => {
@@ -617,18 +681,18 @@ export function Explorer() {
    */
   const runUploadTask = async (
     taskId: string,
-    file: File,
+    source: UploadSource,
     target: UploadTarget,
   ): Promise<void> => {
     const control = ensureControl(taskId);
-    uploadRetryRef.current.set(taskId, { file, target });
+    uploadRetryRef.current.set(taskId, { source, target });
     patchUpload(taskId, { status: "uploading", error: undefined });
 
     let session = uploadSessionsRef.current.get(taskId);
 
     try {
-      if (file.size <= 0) throw new Error("Empty files are not supported");
-      if (file.size > MAX_FILE_SIZE_BYTES) {
+      if (source.size <= 0) throw new Error("Empty files are not supported");
+      if (source.size > MAX_FILE_SIZE_BYTES) {
         throw new Error(
           `File exceeds the maximum allowed size (${formatBytes(MAX_FILE_SIZE_BYTES)})`,
         );
@@ -649,14 +713,14 @@ export function Explorer() {
           body: target.targetFileId
             ? {
                 fileId: target.targetFileId,
-                name: file.name,
-                mimeType: target.mimeType || file.type || "application/octet-stream",
-                size: file.size,
+                name: source.name,
+                mimeType: target.mimeType || source.mimeType || "application/octet-stream",
+                size: source.size,
               }
             : {
-                name: file.name,
-                mimeType: file.type || "application/octet-stream",
-                size: file.size,
+                name: source.name,
+                mimeType: source.mimeType || "application/octet-stream",
+                size: source.size,
                 parentId: target.parentId,
               },
         });
@@ -673,12 +737,24 @@ export function Explorer() {
 
         if (presign.mode === "SINGLE") {
           if (!presign.uploadUrl) throw new Error("Storage did not return an upload URL");
-          await putToPresignedUrl(
-            presign.uploadUrl,
-            presign.headers,
-            file,
-            (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
-          );
+          if (source.kind === "file" && source.file) {
+            await putToPresignedUrl(
+              presign.uploadUrl,
+              presign.headers,
+              source.file,
+              (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
+            );
+          } else {
+            patchUpload(taskId, { progress: 0.1 });
+            await localFiles.uploadToUrl({
+              uri: source.uri ?? "",
+              url: presign.uploadUrl,
+              headers: presign.headers,
+              offset: 0,
+              length: source.size,
+            });
+            patchUpload(taskId, { progress: 0.95 });
+          }
           patchUpload(taskId, { progress: 0.97 });
         }
       }
@@ -713,7 +789,7 @@ export function Explorer() {
               // Sessão expirada/desconhecida no servidor: recomeçar do zero.
               uploadSessionsRef.current.delete(taskId);
               control.uploadedParts.clear();
-              await runUploadTask(taskId, file, target);
+              await runUploadTask(taskId, source, target);
               return;
             }
             throw err;
@@ -727,7 +803,7 @@ export function Explorer() {
         const uploadedBytes = (): number => {
           let total = 0;
           for (const n of control.uploadedParts) {
-            total += n < totalParts ? partSize : file.size - (totalParts - 1) * partSize;
+            total += n < totalParts ? partSize : source.size - (totalParts - 1) * partSize;
           }
           return total;
         };
@@ -744,19 +820,33 @@ export function Explorer() {
           for (const part of presigned.parts) {
             await waitWhilePaused(control);
             const start = (part.partNumber - 1) * partSize;
-            const end = Math.min(start + partSize, file.size);
-            const slice = file.slice(start, end);
-            await putToPresignedUrl(part.url, part.headers, slice, (fraction) =>
+            const end = Math.min(start + partSize, source.size);
+            const length = end - start;
+            if (source.kind === "file" && source.file) {
+              const slice = source.file.slice(start, end);
+              await putToPresignedUrl(part.url, part.headers, slice, (fraction) =>
+                patchUpload(taskId, {
+                  progress: Math.min(
+                    0.95,
+                    (uploadedBytes() + fraction * slice.size) / source.size,
+                  ),
+                }),
+              );
+            } else {
               patchUpload(taskId, {
-                progress: Math.min(
-                  0.95,
-                  (uploadedBytes() + fraction * slice.size) / file.size,
-                ),
-              }),
-            );
+                progress: Math.min(0.95, uploadedBytes() / source.size),
+              });
+              await localFiles.uploadToUrl({
+                uri: source.uri ?? "",
+                url: part.url,
+                headers: part.headers,
+                offset: start,
+                length,
+              });
+            }
             control.uploadedParts.add(part.partNumber);
             patchUpload(taskId, {
-              progress: Math.min(0.95, uploadedBytes() / file.size),
+              progress: Math.min(0.95, uploadedBytes() / source.size),
             });
           }
         }
@@ -765,7 +855,8 @@ export function Explorer() {
 
       await waitWhilePaused(control);
 
-      const sha256 = await sha256OfFile(file);
+      const sha256 =
+        source.kind === "file" && source.file ? await sha256OfFile(source.file) : undefined;
       await apiFetch<FileEntryDTO>("/files/upload/complete", {
         method: "POST",
         body: { uploadId: session.uploadId, ...(sha256 ? { sha256 } : {}) },
@@ -791,7 +882,7 @@ export function Explorer() {
   };
 
   const handleUpload = async (fileList: FileList | File[]) => {
-    if (view === "trash" || isSearchMode) {
+    if (view !== "files" || isSearchMode) {
       setError("Go back to a folder to upload files.");
       return;
     }
@@ -800,22 +891,62 @@ export function Explorer() {
 
     setError(null);
     const targetParentId = folderId;
-    const pending = files.map((file) => ({ taskId: localId(), file }));
+    const pending = files.map((file) => ({ taskId: localId(), source: sourceFromFile(file) }));
 
     setUploads((prev) => [
       ...prev,
-      ...pending.map(({ taskId, file }) => ({
+      ...pending.map(({ taskId, source }) => ({
         id: taskId,
-        name: file.name,
+        name: source.name,
         progress: 0,
         status: "uploading" as const,
       })),
     ]);
 
-    for (const { taskId, file } of pending) {
+    for (const { taskId, source } of pending) {
       if (uploadControlsRef.current.get(taskId)?.cancelled) continue;
-      await runUploadTask(taskId, file, { parentId: targetParentId });
+      await runUploadTask(taskId, source, { parentId: targetParentId });
     }
+  };
+
+  const uploadLocalEntries = (entries: LocalEntry[], parentId: string | null) => {
+    const files = entries.filter((entry) => !entry.isDirectory && entry.size > 0);
+    if (files.length === 0) return;
+    const pending = files.map((entry) => ({
+      taskId: localId(),
+      source: sourceFromLocalEntry(entry),
+    }));
+    setNotice(null);
+    setUploads((prev) => [
+      ...prev,
+      ...pending.map(({ taskId, source }) => ({
+        id: taskId,
+        name: source.name,
+        progress: 0,
+        status: "uploading" as const,
+      })),
+    ]);
+    void (async () => {
+      for (const { taskId, source } of pending) {
+        if (uploadControlsRef.current.get(taskId)?.cancelled) continue;
+        await runUploadTask(taskId, source, { parentId });
+      }
+    })();
+  };
+
+  const saveCloudEntryToLocal = async (
+    target: FileEntryDTO,
+    parentUri: string,
+    label: string,
+  ) => {
+    const data = await apiFetch<DownloadUrlDTO>(`/files/${target.id}/download`);
+    await localFiles.downloadToFolder({
+      url: data.url,
+      parentUri,
+      name: target.name,
+      mimeType: target.mimeType,
+    });
+    setNotice(`Saved “${target.name}” to ${label}`);
   };
 
   const handleNewVersion = (file: File, target: FileEntryDTO) => {
@@ -825,7 +956,7 @@ export function Explorer() {
       ...prev,
       { id: taskId, name: taskName, progress: 0, status: "uploading", isVersion: true },
     ]);
-    void runUploadTask(taskId, file, {
+    void runUploadTask(taskId, sourceFromFile(file), {
       parentId: target.parentId,
       targetFileId: target.id,
       mimeType: target.mimeType,
@@ -862,7 +993,7 @@ export function Explorer() {
     const control = ensureControl(taskId);
     control.paused = false;
     control.cancelled = false;
-    void runUploadTask(taskId, retry.file, retry.target);
+    void runUploadTask(taskId, retry.source, retry.target);
   };
 
   const requestNewVersion = (target: FileEntryDTO) => {
@@ -985,6 +1116,17 @@ export function Explorer() {
       buttons.push(
         actionButton("Preview", <Eye className="h-4 w-4" />, () => setPreviewTarget(item)),
         actionButton("Download", <Download className="h-4 w-4" />, () => void downloadEntry(item)),
+      );
+      if (localAvailable) {
+        buttons.push(
+          actionButton(
+            "Save to device",
+            <HardDriveDownload className="h-4 w-4" />,
+            () => setSaveTarget(item),
+          ),
+        );
+      }
+      buttons.push(
         actionButton("Share", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
         actionButton(
           "New version",
@@ -1193,6 +1335,15 @@ export function Explorer() {
         >
           <Cloud className="h-4.5 w-4.5" /> My files
         </button>
+        {localAvailable && (
+          <button
+            type="button"
+            onClick={openLocal}
+            className={`${sideNavBase} ${view === "local" ? sideNavActive : sideNavIdle}`}
+          >
+            <FolderOpen className="h-4.5 w-4.5" /> Local files
+          </button>
+        )}
         <button
           type="button"
           onClick={openTrash}
@@ -1316,6 +1467,13 @@ export function Explorer() {
       )}
 
       <main className="flex min-w-0 flex-1 flex-col">
+        {view === "local" ? (
+          <LocalExplorer
+            onOpenMenu={() => setMobileNavOpen(true)}
+            onUploadToCloud={uploadLocalEntries}
+          />
+        ) : (
+          <>
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 bg-white/85 px-3 backdrop-blur sm:px-5">
           <button
             type="button"
@@ -1403,6 +1561,21 @@ export function Explorer() {
                 onClick={() => setError(null)}
                 aria-label="Dismiss error"
                 className="rounded-md p-0.5 text-rose-400 hover:bg-rose-100 hover:text-rose-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {notice && (
+            <div className="mx-4 mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700 sm:mx-6">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <p className="min-w-0 flex-1 break-words">{notice}</p>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                aria-label="Dismiss message"
+                className="rounded-md p-0.5 text-emerald-500 hover:bg-emerald-100 hover:text-emerald-700"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1577,6 +1750,8 @@ export function Explorer() {
             )}
           </div>
         </section>
+          </>
+        )}
       </main>
 
       {/* Painel de transferências */}
@@ -1790,6 +1965,17 @@ export function Explorer() {
       />
 
       <ShareModal item={shareTarget} onClose={() => setShareTarget(null)} />
+
+      <LocalFolderPicker
+        open={!!saveTarget}
+        title={`Save “${saveTarget?.name ?? ""}” to device`}
+        onClose={() => setSaveTarget(null)}
+        onSelect={async (parentUri, label) => {
+          const target = saveTarget;
+          if (!target) return;
+          await saveCloudEntryToLocal(target, parentUri, label);
+        }}
+      />
 
       <MembersModal
         open={membersOpen}

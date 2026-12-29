@@ -1,14 +1,23 @@
 // Personaliza o projeto Android gerado pelo Capacitor:
 //  - versionName/versionCode a partir de apps/mobile/package.json (ou env
 //    APP_VERSION_NAME / APP_VERSION_CODE vindos do CI);
-//  - signingConfig de release quando existirem os secrets/ENV ANDROID_KEYSTORE_*.
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+//  - signingConfig de release quando existirem os secrets/ENV ANDROID_KEYSTORE_*;
+//  - plugin nativo LocalFiles (SAF): copia o Java e regista-o no MainActivity;
+//  - dependência androidx.documentfile para o DocumentFile.
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+  copyFileSync,
+} from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAndroidVersion } from "./android-version.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const gradlePath = resolve(ROOT, "apps/mobile/android/app/build.gradle");
+const ANDROID_DIR = resolve(ROOT, "apps/mobile/android");
+const gradlePath = resolve(ANDROID_DIR, "app/build.gradle");
 const MARKER = "// ULISES_ANDROID_PATCH";
 
 if (!existsSync(gradlePath)) {
@@ -29,12 +38,8 @@ if (gradle.includes(MARKER)) {
     /def appVersionCode = \(System\.getenv\("APP_VERSION_CODE"\) \?: "\d+"\)\.toInteger\(\)/,
     `def appVersionCode = (System.getenv("APP_VERSION_CODE") ?: "${code}").toInteger()`,
   );
-  writeFileSync(gradlePath, gradle);
-  console.log(`patch-android: versão ${version} (${code}) já aplicada; defaults atualizados`);
-  process.exit(0);
-}
-
-const header = `${MARKER}
+} else {
+  const header = `${MARKER}
 // Versão derivada de apps/mobile/package.json (versionName/build do APK).
 // Em CI pode ser sobreposta via APP_VERSION_NAME / APP_VERSION_CODE.
 def appVersionName = System.getenv("APP_VERSION_NAME") ?: "${version}"
@@ -51,19 +56,19 @@ def hasReleaseSigning = [
 
 `;
 
-gradle = header + gradle;
+  gradle = header + gradle;
 
-// versionCode / versionName do bloco defaultConfig
-gradle = gradle.replace(/versionCode\s+\d+/, "versionCode appVersionCode");
-gradle = gradle.replace(/versionName\s+"[^"]*"/, "versionName appVersionName");
+  // versionCode / versionName do bloco defaultConfig
+  gradle = gradle.replace(/versionCode\s+\d+/, "versionCode appVersionCode");
+  gradle = gradle.replace(/versionName\s+"[^"]*"/, "versionName appVersionName");
 
-// Sem minify (webview + reflexão do Capacitor) para build release mais previsível
-gradle = gradle.replace(/minifyEnabled\s+true/g, "minifyEnabled false");
+  // Sem minify (webview + reflexão do Capacitor) para build release mais previsível
+  gradle = gradle.replace(/minifyEnabled\s+true/g, "minifyEnabled false");
 
-// signingConfigs antes de buildTypes
-gradle = gradle.replace(
-  /(\n\s*)buildTypes\s*\{/,
-  `$1signingConfigs {
+  // signingConfigs antes de buildTypes
+  gradle = gradle.replace(
+    /(\n\s*)buildTypes\s*\{/,
+    `$1signingConfigs {
         if (hasReleaseSigning) {
             release {
                 storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
@@ -74,16 +79,62 @@ gradle = gradle.replace(
         }
     }
 $1buildTypes {`,
-);
+  );
 
-// associa signingConfig.release ao buildType release quando disponível
-gradle = gradle.replace(
-  /(buildTypes\s*\{\s*release\s*\{)/,
-  `$1
+  // associa signingConfig.release ao buildType release quando disponível
+  gradle = gradle.replace(
+    /(buildTypes\s*\{\s*release\s*\{)/,
+    `$1
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
             }`,
-);
+  );
+}
 
+// androidx.documentfile (DocumentFile/SAF) para o plugin LocalFiles
+if (!gradle.includes("androidx.documentfile:documentfile")) {
+  const depAnchor = "implementation project(':capacitor-android')";
+  if (!gradle.includes(depAnchor)) {
+    console.warn("patch-android: âncora de dependencies não encontrada; documentfile não adicionado");
+  } else {
+    gradle = gradle.replace(
+      depAnchor,
+      `${depAnchor}\n    implementation "androidx.documentfile:documentfile:1.0.1"`,
+    );
+  }
+}
 writeFileSync(gradlePath, gradle);
-console.log(`patch-android: aplicado (versão ${version}, versionCode ${code})`);
+
+// Plugin nativo LocalFiles (SAF) — copiado para o projeto gerado.
+const pluginTemplate = resolve(ROOT, "apps/mobile/native/android/LocalFilesPlugin.java");
+if (!existsSync(pluginTemplate)) {
+  console.error(`Template do plugin LocalFiles não encontrado: ${pluginTemplate}`);
+  process.exit(1);
+}
+const javaDir = resolve(ANDROID_DIR, "app/src/main/java/com/ulises/app");
+mkdirSync(javaDir, { recursive: true });
+copyFileSync(pluginTemplate, resolve(javaDir, "LocalFilesPlugin.java"));
+
+// Regista o plugin no MainActivity (antes do super.onCreate, como o BridgeActivity exige).
+const mainActivityPath = resolve(javaDir, "MainActivity.java");
+if (existsSync(mainActivityPath)) {
+  let mainActivity = readFileSync(mainActivityPath, "utf8");
+  if (!mainActivity.includes("LocalFilesPlugin.class")) {
+    const anchor = "super.onCreate(savedInstanceState);";
+    if (!mainActivity.includes(anchor)) {
+      console.warn("patch-android: super.onCreate não encontrado no MainActivity");
+    } else {
+      mainActivity = mainActivity.replace(
+        anchor,
+        `registerPlugin(LocalFilesPlugin.class);\n        ${anchor}`,
+      );
+      writeFileSync(mainActivityPath, mainActivity);
+    }
+  }
+} else {
+  console.warn(`patch-android: MainActivity não encontrado em ${mainActivityPath}`);
+}
+
+console.log(
+  `patch-android: aplicado (versão ${version}, versionCode ${code}) + plugin LocalFiles`,
+);
