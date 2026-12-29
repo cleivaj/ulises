@@ -136,8 +136,10 @@ Phase 1 is complete. Shipped across milestones:
 
 - [ ] **Media transcoding & larger-folder UX**: adaptive video/audio variants (worker),
       folder listing pagination / load more, upload part parallelism & cross-reload resume
-- [ ] **Desktop app** (Tauri 2) wrapping the same static web bundle with native
-      filesystem integration (drag & drop, open-in-place)
+- [x] **Desktop app** (Tauri 2, v0.7.0) wrapping the same static web bundle with
+      native filesystem integration via Rust commands (Home/Computer roots, local
+      browse/copy/move/delete/search/ZIP, streaming upload/download, offline pin,
+      PDF in-app via poppler, open with system apps, save blobs to ~/Downloads)
 - [ ] **Sync engine** (Rust CLI/daemon): local folder ↔ workspace, delta sync via
       content hashes, conflict copies, retry/backoff
 - [ ] **Chunked/deduplicated storage** for large files (content-defined chunking) and

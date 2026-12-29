@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { isNativePlatform } from "@/lib/platform";
+import { isNativePlatform, isTauriPlatform } from "@/lib/platform";
 
 /** Regista o service worker apenas no bundle de produção (nunca em `next dev`). */
 export function ServiceWorkerRegister() {
@@ -9,7 +9,7 @@ export function ServiceWorkerRegister() {
     if (process.env.NODE_ENV !== "production") return;
     // Na app nativa os assets são locais e mudam com cada APK; um SW antigo
     // podia servir chunks da versão anterior. Desligado dentro do Capacitor.
-    if (isNativePlatform()) return;
+    if (isNativePlatform() || isTauriPlatform()) return;
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
 
     const register = () => {

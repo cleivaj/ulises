@@ -13,6 +13,24 @@ export function isNativePlatform(): boolean {
   return window.location.protocol === "capacitor:";
 }
 
+type TauriWindow = Window & { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown };
+
+/** True quando corre dentro da app desktop Tauri (Linux/Windows/macOS). */
+export function isTauriPlatform(): boolean {
+  if (typeof window === "undefined") return false;
+  const win = window as TauriWindow;
+  return "__TAURI_INTERNALS__" in win || "__TAURI__" in win;
+}
+
+/** Invoca um comando Rust da app Tauri (só chamar quando isTauriPlatform()). */
+export async function invokeTauriCommand<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(command, args);
+}
+
 export function nativePlatform(): "android" | "ios" | "web" {
   if (!isNativePlatform()) return "web";
   const platform = (window as CapacitorWindow).Capacitor?.getPlatform?.();
@@ -27,6 +45,10 @@ export async function openExternalUrl(
   url: string,
   options: { newTab?: boolean } = {},
 ): Promise<void> {
+  if (isTauriPlatform()) {
+    await invokeTauriCommand("open_external_url", { url });
+    return;
+  }
   if (isNativePlatform()) {
     const { Browser } = await import("@capacitor/browser");
     await Browser.open({ url });

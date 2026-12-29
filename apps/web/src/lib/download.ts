@@ -1,4 +1,4 @@
-import { isNativePlatform } from "./platform";
+import { invokeTauriCommand, isNativePlatform, isTauriPlatform } from "./platform";
 
 async function blobToBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -11,6 +11,14 @@ async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 export async function triggerBlobDownload(blob: Blob, fileName: string): Promise<void> {
+  if (isTauriPlatform()) {
+    const dataBase64 = await blobToBase64(blob);
+    await invokeTauriCommand<string>("save_blob_to_downloads", {
+      name: fileName,
+      dataBase64,
+    });
+    return;
+  }
   if (isNativePlatform()) {
     // Na WebView nativa um <a download> com blob: não descarrega; gravamos na
     // cache da app e abrimos a share sheet nativa (Guardar em Ficheiros, etc.).

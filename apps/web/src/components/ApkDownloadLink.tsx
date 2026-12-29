@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Smartphone } from "lucide-react";
 import { ANDROID_APK_URL } from "@/lib/links";
-import { isNativePlatform } from "@/lib/platform";
+import { isNativePlatform, isTauriPlatform } from "@/lib/platform";
 
 /**
  * Botão "Download Android app (APK)" — aparece no auth shell (login/registo)
@@ -16,7 +16,7 @@ export function ApkDownloadLink({
 }) {
   const [native, setNative] = useState(false);
   useEffect(() => {
-    setNative(isNativePlatform());
+    setNative(isNativePlatform() || isTauriPlatform());
   }, []);
   if (native) return null;
 

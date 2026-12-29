@@ -1,5 +1,5 @@
 import { registerPlugin } from "@capacitor/core";
-import { nativePlatform } from "./platform";
+import { invokeTauriCommand, isTauriPlatform, nativePlatform } from "./platform";
 
 export interface LocalRoot {
   uri: string;
@@ -90,9 +90,9 @@ interface NativeLocalFilesPlugin {
 
 const NativeLocalFiles = registerPlugin<NativeLocalFilesPlugin>("LocalFiles");
 
-/** O plugin LocalFiles só existe no Android (gestor de ficheiros com All files access). */
+/** Gestor de ficheiros local: Android (Capacitor All files access) ou desktop (Tauri). */
 export function isLocalFilesAvailable(): boolean {
-  return nativePlatform() === "android";
+  return nativePlatform() === "android" || isTauriPlatform();
 }
 
 function requireAvailable(): void {
@@ -137,19 +137,36 @@ export const localFiles = {
 
   async getAllFilesAccess(): Promise<boolean> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      const result = await invokeTauriCommand<{ granted: boolean }>(
+        "local_get_all_files_access",
+      );
+      return Boolean(result.granted);
+    }
     const result = await NativeLocalFiles.getAllFilesAccess();
     return Boolean(result.granted);
   },
 
   async requestAllFilesAccess(): Promise<boolean> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      const result = await invokeTauriCommand<{ granted: boolean }>(
+        "local_request_all_files_access",
+      );
+      return Boolean(result.granted);
+    }
     const result = await NativeLocalFiles.requestAllFilesAccess();
     return Boolean(result.granted);
   },
 
   async resolveExternalPath(uri: string): Promise<ResolvedExternalPath> {
     requireAvailable();
-    const result = await NativeLocalFiles.resolveExternalPath({ uri });
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<Partial<ResolvedExternalPath>>(
+          "local_resolve_external_path",
+          { uri },
+        )
+      : await NativeLocalFiles.resolveExternalPath({ uri });
     return {
       path: result.path ? String(result.path) : null,
       exists: Boolean(result.exists),
@@ -159,37 +176,83 @@ export const localFiles = {
 
   async openFile(uri: string, mimeType?: string | null): Promise<void> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      await invokeTauriCommand("local_open_file", { uri, mimeType: mimeType ?? null });
+      return;
+    }
     await NativeLocalFiles.openFile({ uri, mimeType: mimeType ?? undefined });
   },
 
   async copyEntry(uri: string, destParentUri: string): Promise<LocalEntry> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      return normalizeEntry(
+        await invokeTauriCommand<Partial<LocalEntry>>("local_copy_entry", {
+          uri,
+          destParentUri,
+        }),
+      );
+    }
     return normalizeEntry(await NativeLocalFiles.copyEntry({ uri, destParentUri }));
   },
 
   async moveEntry(uri: string, destParentUri: string): Promise<LocalEntry> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      return normalizeEntry(
+        await invokeTauriCommand<Partial<LocalEntry>>("local_move_entry", {
+          uri,
+          destParentUri,
+        }),
+      );
+    }
     return normalizeEntry(await NativeLocalFiles.moveEntry({ uri, destParentUri }));
   },
 
   async shareFiles(uris: string[]): Promise<void> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      await invokeTauriCommand("local_share_files", { uris });
+      return;
+    }
     await NativeLocalFiles.shareFiles({ uris });
   },
 
   async createZip(uris: string[], parentUri: string, name?: string): Promise<LocalEntry> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      return normalizeEntry(
+        await invokeTauriCommand<Partial<LocalEntry>>("local_create_zip", {
+          uris,
+          parentUri,
+          name: name ?? null,
+        }),
+      );
+    }
     return normalizeEntry(await NativeLocalFiles.createZip({ uris, parentUri, name }));
   },
 
   async extractZip(uri: string, parentUri: string): Promise<LocalEntry> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      return normalizeEntry(
+        await invokeTauriCommand<Partial<LocalEntry>>("local_extract_zip", {
+          uri,
+          parentUri,
+        }),
+      );
+    }
     return normalizeEntry(await NativeLocalFiles.extractZip({ uri, parentUri }));
   },
 
   async search(rootUri: string, query: string): Promise<LocalEntry[]> {
     requireAvailable();
-    const result = await NativeLocalFiles.search({ rootUri, query });
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<{ entries: Partial<LocalEntry>[] }>("local_search", {
+          rootUri,
+          query,
+        })
+      : await NativeLocalFiles.search({ rootUri, query });
     return (result.entries ?? []).map(normalizeEntry);
   },
 
@@ -200,7 +263,12 @@ export const localFiles = {
     headers?: Record<string, string>;
   }): Promise<{ localUri: string; size: number }> {
     requireAvailable();
-    const result = await NativeLocalFiles.saveDownloadToOffline(options);
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<{ localUri: string; size: number }>(
+          "local_save_download_to_offline",
+          options,
+        )
+      : await NativeLocalFiles.saveDownloadToOffline(options);
     return {
       localUri: String(result.localUri ?? ""),
       size: Number(result.size ?? 0),
@@ -209,6 +277,10 @@ export const localFiles = {
 
   async deleteOfflineFile(uri: string): Promise<void> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      await invokeTauriCommand("local_delete_offline_file", { uri });
+      return;
+    }
     await NativeLocalFiles.deleteOfflineFile({ uri });
   },
 
@@ -219,7 +291,12 @@ export const localFiles = {
     headers?: Record<string, string>;
   }): Promise<{ localUri: string; size: number }> {
     requireAvailable();
-    const result = await NativeLocalFiles.saveDownloadToCache(options);
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<{ localUri: string; size: number }>(
+          "local_save_download_to_cache",
+          options,
+        )
+      : await NativeLocalFiles.saveDownloadToCache(options);
     return {
       localUri: String(result.localUri ?? ""),
       size: Number(result.size ?? 0),
@@ -228,13 +305,23 @@ export const localFiles = {
 
   async openPdfPreview(url: string, cacheKey: string): Promise<number> {
     requireAvailable();
-    const result = await NativeLocalFiles.openPdfPreview({ url, cacheKey });
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<{ pageCount: number }>("local_open_pdf_preview", {
+          url,
+          cacheKey,
+        })
+      : await NativeLocalFiles.openPdfPreview({ url, cacheKey });
     return Number(result.pageCount ?? 0);
   },
 
   async openLocalPdfPreview(uri: string, cacheKey: string): Promise<number> {
     requireAvailable();
-    const result = await NativeLocalFiles.openPdfPreview({ uri, cacheKey });
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<{ pageCount: number }>("local_open_pdf_preview", {
+          uri,
+          cacheKey,
+        })
+      : await NativeLocalFiles.openPdfPreview({ uri, cacheKey });
     return Number(result.pageCount ?? 0);
   },
 
@@ -244,7 +331,14 @@ export const localFiles = {
     width = 1400,
   ): Promise<{ imageBase64: string; width: number; height: number; pageCount: number }> {
     requireAvailable();
-    const result = await NativeLocalFiles.renderPdfPage({ cacheKey, page, width });
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<{
+          imageBase64: string;
+          width: number;
+          height: number;
+          pageCount: number;
+        }>("local_render_pdf_page", { cacheKey, page, width })
+      : await NativeLocalFiles.renderPdfPage({ cacheKey, page, width });
     return {
       imageBase64: String(result.imageBase64 ?? ""),
       width: Number(result.width ?? 0),
@@ -255,7 +349,9 @@ export const localFiles = {
 
   async listRoots(): Promise<LocalRoot[]> {
     requireAvailable();
-    const result = await NativeLocalFiles.listRoots();
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<{ roots: LocalRoot[] }>("local_list_roots")
+      : await NativeLocalFiles.listRoots();
     return (result.roots ?? []).map((root) => ({
       uri: String(root.uri),
       name: String(root.name || "Storage"),
@@ -264,22 +360,41 @@ export const localFiles = {
 
   async list(uri: string): Promise<LocalEntry[]> {
     requireAvailable();
-    const result = await NativeLocalFiles.list({ uri });
+    const result = isTauriPlatform()
+      ? await invokeTauriCommand<{ entries: Partial<LocalEntry>[] }>("local_list", { uri })
+      : await NativeLocalFiles.list({ uri });
     return (result.entries ?? []).map(normalizeEntry);
   },
 
   async createFolder(parentUri: string, name: string): Promise<LocalEntry> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      return normalizeEntry(
+        await invokeTauriCommand<Partial<LocalEntry>>("local_create_folder", {
+          parentUri,
+          name,
+        }),
+      );
+    }
     return normalizeEntry(await NativeLocalFiles.createFolder({ parentUri, name }));
   },
 
   async rename(uri: string, newName: string): Promise<LocalEntry> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      return normalizeEntry(
+        await invokeTauriCommand<Partial<LocalEntry>>("local_rename", { uri, newName }),
+      );
+    }
     return normalizeEntry(await NativeLocalFiles.rename({ uri, newName }));
   },
 
   async delete(uri: string): Promise<void> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      await invokeTauriCommand("local_delete", { uri });
+      return;
+    }
     await NativeLocalFiles.delete({ uri });
   },
 
@@ -291,6 +406,10 @@ export const localFiles = {
     length?: number;
   }): Promise<void> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      await invokeTauriCommand("local_upload_to_url", options);
+      return;
+    }
     await NativeLocalFiles.uploadToUrl(options);
   },
 
@@ -302,6 +421,11 @@ export const localFiles = {
     mimeType?: string | null;
   }): Promise<LocalEntry> {
     requireAvailable();
+    if (isTauriPlatform()) {
+      return normalizeEntry(
+        await invokeTauriCommand<Partial<LocalEntry>>("local_download_to_folder", options),
+      );
+    }
     return normalizeEntry(await NativeLocalFiles.downloadToFolder(options));
   },
 };

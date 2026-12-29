@@ -1,0 +1,139 @@
+name: Desktop build (Linux)
+
+# Compila a app desktop Tauri 2 (mesmo export estático do web + comandos Rust
+# para ficheiros locais) e publica a release rolling `desktop-latest`.
+#
+# Triggers:
+#   • push main/master: artifact + atualiza release desktop-latest
+#   • push tags v*: artifact/release versionada (o job latest só corre em main/manual)
+#   • manual (Actions → "Desktop build (Linux)" → Run workflow)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+
+concurrency:
+  group: desktop-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FRONT_URL: ${{ vars.ULISES_FRONT_URL || 'https://ulises.cleiva.dev' }}
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux AppImage + .deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            librsvg2-common \
+            patchelf \
+            libxdo-dev \
+            libssl-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            poppler-utils
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build web + Tauri bundles
+        run: |
+          bash scripts/desktop/sync.sh
+          cd apps/desktop
+          npx tauri build
+
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          VERSION="$(node -p "require('./package.json').version")"
+          APPIMAGE="$(ls apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage | head -1)"
+          DEB="$(ls apps/desktop/src-tauri/target/release/bundle/deb/*.deb | head -1)"
+          cp "$APPIMAGE" "dist/Ulises-${VERSION}-x86_64.AppImage"
+          cp "$APPIMAGE" "dist/Ulises-Linux.AppImage"
+          cp "$DEB" "dist/Ulises-${VERSION}-amd64.deb"
+          cat > dist/latest.json <<JSON
+          {
+            "version": "${VERSION}",
+            "publishedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "assets": {
+              "appimage": "Ulises-Linux.AppImage",
+              "deb": "Ulises-${VERSION}-amd64.deb"
+            }
+          }
+          JSON
+          ls -lh dist
+
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ulises-desktop-linux
+          path: dist/*
+          if-no-files-found: error
+
+  latest:
+    name: Publish rolling desktop release (desktop-latest)
+    needs: [linux]
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download desktop artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ulises-desktop-linux
+          path: dist
+
+      - name: Create or update release desktop-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="desktop-latest"
+          VERSION="$(jq -r .version dist/latest.json)"
+          NOTES="App desktop Linux (AppImage + .deb) v${VERSION}. O AppImage precisa de poppler-utils (pdftoppm/pdfinfo) para o visualizador de PDF."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Ulises-Linux.AppImage dist/Ulises-*-x86_64.AppImage dist/Ulises-*-amd64.deb dist/latest.json --clobber
+            gh release edit "$TAG" --title "Ulises Desktop (latest) — v${VERSION}" --notes "$NOTES"
+          else
+            gh release create "$TAG" dist/Ulises-Linux.AppImage dist/Ulises-*-x86_64.AppImage dist/Ulises-*-amd64.deb dist/latest.json \
+              --title "Ulises Desktop (latest) — v${VERSION}" \
+              --notes "$NOTES" \
+              --prerelease
+          fi

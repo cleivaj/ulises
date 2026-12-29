@@ -30,7 +30,8 @@ ulises/
 ├── apps/
 │   ├── api/         Olimpo API — Express 5 + TypeScript + DDD, Prisma 7 + Postgres, S3/R2
 │   ├── web/         Next.js 16 static export + Tailwind 4 + React 19
-│   └── mobile/      Capacitor 9 shell (wraps apps/web/out — no duplicated UI)
+│   ├── mobile/      Capacitor 9 shell (wraps apps/web/out — no duplicated UI)
+│   └── desktop/     Tauri 2 shell + Rust local filesystem commands (same web bundle)
 ├── packages/
 │   └── shared/      @ulises/shared — DTOs, limits and constants shared by API and web
 ├── docker-compose.yml   Postgres 16 (host :5433) + MinIO (:9000 API, :9001 console)
@@ -335,6 +336,7 @@ endpoints (presign/parts/complete/abort) to 600 requests / 15 min; responses inc
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:generate` | Regenerate Prisma Client into `apps/api/src/generated/prisma` |
 | `npm run mobile:sync` | Rebuilds web and copies `out/` into the Capacitor project |
+| `npm run desktop:sync` / `desktop:build` | Rebuilds web for Tauri and compiles the desktop app (Linux AppImage/.deb) |
 | `npm run version:bump -- patch\|minor\|major\|x.y.z` | Bumps the monorepo version in all `package.json` files + `package-lock.json` (same version drives Android `versionName`/`versionCode`) |
 
 ## Hosting (produção)

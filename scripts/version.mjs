@@ -67,6 +67,28 @@ for (const file of listPackageJsonFiles()) {
   }
 }
 
+// Tauri desktop (config + Cargo.toml) acompanham a mesma versão.
+const tauriConfPath = resolve(ROOT, "apps/desktop/src-tauri/tauri.conf.json");
+if (existsSync(tauriConfPath)) {
+  try {
+    const conf = JSON.parse(readFileSync(tauriConfPath, "utf8"));
+    conf.version = nextVersion;
+    writeFileSync(tauriConfPath, JSON.stringify(conf, null, 2) + "\n");
+    updated.push("apps/desktop/src-tauri/tauri.conf.json");
+  } catch {
+    console.warn("Aviso: não consegui atualizar tauri.conf.json");
+  }
+}
+const cargoTomlPath = resolve(ROOT, "apps/desktop/src-tauri/Cargo.toml");
+if (existsSync(cargoTomlPath)) {
+  const cargo = readFileSync(cargoTomlPath, "utf8");
+  const nextCargo = cargo.replace(/^version = "[^"]+"/m, `version = "${nextVersion}"`);
+  if (nextCargo !== cargo) {
+    writeFileSync(cargoTomlPath, nextCargo);
+    updated.push("apps/desktop/src-tauri/Cargo.toml");
+  }
+}
+
 console.log(`Versão: ${rootPkg.version} -> ${nextVersion}`);
 for (const file of updated) console.log(`  updated ${file}`);
 

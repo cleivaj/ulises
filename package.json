@@ -1,6 +1,6 @@
 {
   "name": "ulises",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "Ulises — personal cloud & file explorer (web, desktop, mobile)",
   "workspaces": [
@@ -24,7 +24,9 @@
     "db:down": "docker compose down",
     "db:generate": "npm run db:generate -w @ulises/api",
     "db:migrate": "npm run db:migrate -w @ulises/api",
-    "mobile:sync": "npm run sync -w @ulises/mobile"
+    "mobile:sync": "npm run sync -w @ulises/mobile",
+    "desktop:sync": "npm run sync -w @ulises/desktop",
+    "desktop:build": "bash scripts/desktop/build.sh"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

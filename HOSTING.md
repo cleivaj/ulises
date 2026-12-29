@@ -222,6 +222,17 @@ ficheiros para o Ulises aparecer em “Abrir com” (o Android não permite for�
 uma app de terceiros como gestor de ficheiros universal/substituir o DocumentsUI;
 o utilizador ativa “All files access” nas Definições).
 
+## Desktop (Tauri 2, Linux)
+
+A app desktop usa o mesmo web export + comandos Rust (`apps/desktop/README.md`).
+No PC: `npm run desktop:build` gera AppImage em
+`apps/desktop/src-tauri/target/release/bundle/appimage/`. No CI,
+`.github/workflows/desktop-build.yml` publica `desktop-latest`
+(`Ulises-Linux.AppImage` + `.deb`). Requer `poppler` instalado no sistema para o
+viewer de PDF local/Cloud. As origens Tauri (`tauri://localhost`,
+`http://tauri.localhost`, `https://tauri.localhost`) têm de estar em
+`CORS_ORIGINS` e no CORS do R2.
+
 ## Troubleshooting
 
 | Sintoma | Causa provável / solução |

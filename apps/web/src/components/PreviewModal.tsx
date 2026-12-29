@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { FileEntryDTO, PreviewUrlDTO } from "@ulises/shared";
 import { apiFetch, getErrorMessage } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { isNativePlatform, openPreviewUrl } from "@/lib/platform";
+import { isNativePlatform, isTauriPlatform, openPreviewUrl } from "@/lib/platform";
 import { btnPrimary, btnSecondary } from "@/lib/styles";
 import { Modal } from "./Modal";
 import { NativePdfPreview } from "./NativePdfPreview";
@@ -59,7 +59,7 @@ export function PreviewModal({
   const [native, setNative] = useState(false);
 
   useEffect(() => {
-    setNative(isNativePlatform());
+    setNative(isNativePlatform() || isTauriPlatform());
   }, []);
 
   const kind: PreviewKind = file ? classify(file) : "other";
