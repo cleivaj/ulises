@@ -1120,6 +1120,54 @@ public class LocalFilesPlugin extends Plugin {
         });
     }
 
+    /**
+     * Descarrega um ficheiro Cloud para a cache temporária de partilha
+     * (cacheDir/share/<cacheKey>/<name>) para abrir o share sheet nativo.
+     */
+    @PluginMethod
+    public void saveDownloadToCache(PluginCall call) {
+        String urlString = call.getString("url");
+        String cacheKey = call.getString("cacheKey");
+        String name = call.getString("name");
+        JSObject headers = call.getObject("headers");
+        if (urlString == null || cacheKey == null || name == null || name.trim().isEmpty()) {
+            call.reject("url, cacheKey and name are required");
+            return;
+        }
+        String safeKey = safeStorageSegment(cacheKey, "share");
+        String safeName = safeStorageSegment(name.trim(), "download");
+        runAsync(() -> {
+            File target = null;
+            try {
+                File root = new File(getContext().getCacheDir(), "share/" + safeKey);
+                if (!root.exists() && !root.mkdirs()) {
+                    call.reject("Could not create share cache");
+                    return;
+                }
+                target = new File(root, safeName);
+                if (!target.exists() || target.length() == 0) {
+                    File temp = new File(root, safeName + ".tmp");
+                    if (temp.exists()) temp.delete();
+                    try {
+                        streamUrlToFile(urlString, headers, temp);
+                        if (!temp.renameTo(target)) {
+                            throw new IOException("Could not store file for sharing");
+                        }
+                    } catch (Exception e) {
+                        if (temp.exists()) temp.delete();
+                        throw e;
+                    }
+                }
+                JSObject result = new JSObject();
+                result.put("localUri", Uri.fromFile(target).toString());
+                result.put("size", target.length());
+                call.resolve(result);
+            } catch (Exception e) {
+                call.reject("Could not prepare file to share: " + e.getMessage());
+            }
+        });
+    }
+
     /** Remove um ficheiro da cache offline privada da app (valida o caminho). */
     @PluginMethod
     public void deleteOfflineFile(PluginCall call) {

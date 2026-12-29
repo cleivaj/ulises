@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileQuestion, Loader2 } from "lucide-react";
+import { Download, FileQuestion, Loader2, Share } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FileEntryDTO, PreviewUrlDTO } from "@ulises/shared";
 import { apiFetch, getErrorMessage } from "@/lib/api";
@@ -43,10 +43,12 @@ export function PreviewModal({
   file,
   onClose,
   onDownload,
+  onShare,
 }: {
   file: FileEntryDTO | null;
   onClose: () => void;
   onDownload: (file: FileEntryDTO) => void;
+  onShare?: (file: FileEntryDTO) => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -216,9 +218,20 @@ export function PreviewModal({
                 ? " · preview truncated"
                 : ""}
             </p>
-            <button type="button" onClick={() => onDownload(file)} className={btnPrimary}>
-              <Download className="h-4 w-4" /> Download
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={() => onShare(file)}
+                  className={btnSecondary}
+                >
+                  <Share className="h-4 w-4" /> Share to apps
+                </button>
+              )}
+              <button type="button" onClick={() => onDownload(file)} className={btnPrimary}>
+                <Download className="h-4 w-4" /> Download
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

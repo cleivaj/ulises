@@ -42,6 +42,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Share,
   Share2,
   Trash2,
   Upload,
@@ -271,6 +272,7 @@ export function Explorer() {
   const [pendingExternalUri, setPendingExternalUri] = useState<string | null>(null);
   const [offlineEntries, setOfflineEntries] = useState<OfflineEntry[]>([]);
   const [pinningId, setPinningId] = useState<string | null>(null);
+  const [sharingId, setSharingId] = useState<string | null>(null);
   const [queuedUploadJobs, setQueuedUploadJobs] = useState<QueuedUploadJob[]>([]);
   const [queuedDownloadJobs, setQueuedDownloadJobs] = useState<QueuedDownloadJob[]>([]);
   const [online, setOnline] = useState(true);
@@ -1310,6 +1312,38 @@ export function Explorer() {
     }
   };
 
+  const shareCloudFileToApps = async (item: FileEntryDTO) => {
+    if (item.kind !== "FILE" || sharingId) return;
+    setSharingId(item.id);
+    setError(null);
+    try {
+      const offlineCopy = offlineEntries.find(
+        (entry) => entry.id === item.id && entry.localUri,
+      );
+      if (offlineCopy?.localUri) {
+        await localFiles.shareFiles([offlineCopy.localUri]);
+        return;
+      }
+      if (!isOnline()) {
+        setError(
+          "Connect to internet to share this cloud file, or pin it offline first.",
+        );
+        return;
+      }
+      const data = await apiFetch<DownloadUrlDTO>(`/files/${item.id}/download`);
+      const saved = await localFiles.saveDownloadToCache({
+        url: data.url,
+        cacheKey: `${item.id}-v${item.version}`,
+        name: item.name,
+      });
+      await localFiles.shareFiles([saved.localUri]);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setSharingId(null);
+    }
+  };
+
   // Processa filas offline quando a ligação volta (ou a cada 30 s / foco).
   useEffect(() => {
     if (!online || processingQueueRef.current) return;
@@ -1524,7 +1558,7 @@ export function Explorer() {
         );
       }
       buttons.push(
-        actionButton("Share", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
+        actionButton("Share link", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
         actionButton(
           "Download as ZIP",
           <Download className="h-4 w-4" />,
@@ -1548,6 +1582,17 @@ export function Explorer() {
       if (localAvailable) {
         buttons.push(
           actionButton(
+            sharingId === item.id ? "Preparing to share…" : "Share to apps",
+            sharingId === item.id ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Share className="h-4 w-4" />
+            ),
+            () => void shareCloudFileToApps(item),
+          ),
+        );
+        buttons.push(
+          actionButton(
             "Save to device",
             <HardDriveDownload className="h-4 w-4" />,
             () => setSaveTarget(item),
@@ -1555,7 +1600,7 @@ export function Explorer() {
         );
       }
       buttons.push(
-        actionButton("Share", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
+        actionButton("Share link", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
         actionButton(
           "New version",
           <Upload className="h-4 w-4" />,
@@ -2482,6 +2527,13 @@ export function Explorer() {
         file={previewTarget}
         onClose={() => setPreviewTarget(null)}
         onDownload={(file) => void downloadEntry(file)}
+        onShare={
+          localAvailable
+            ? (file) => {
+                if (file.kind === "FILE") void shareCloudFileToApps(file);
+              }
+            : undefined
+        }
       />
 
       <ShareModal item={shareTarget} onClose={() => setShareTarget(null)} />

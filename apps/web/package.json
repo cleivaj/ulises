@@ -1,6 +1,6 @@
 {
   "name": "@ulises/web",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Ulises web client (Next.js static export; also wrapped by Capacitor)",
   "scripts": {

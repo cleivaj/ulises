@@ -64,6 +64,12 @@ interface NativeLocalFilesPlugin {
     headers?: Record<string, string>;
   }): Promise<{ localUri: string; size: number }>;
   deleteOfflineFile(options: { uri: string }): Promise<void>;
+  saveDownloadToCache(options: {
+    url: string;
+    cacheKey: string;
+    name: string;
+    headers?: Record<string, string>;
+  }): Promise<{ localUri: string; size: number }>;
   openPdfPreview(options: {
     url: string;
     cacheKey: string;
@@ -203,6 +209,20 @@ export const localFiles = {
   async deleteOfflineFile(uri: string): Promise<void> {
     requireAvailable();
     await NativeLocalFiles.deleteOfflineFile({ uri });
+  },
+
+  async saveDownloadToCache(options: {
+    url: string;
+    cacheKey: string;
+    name: string;
+    headers?: Record<string, string>;
+  }): Promise<{ localUri: string; size: number }> {
+    requireAvailable();
+    const result = await NativeLocalFiles.saveDownloadToCache(options);
+    return {
+      localUri: String(result.localUri ?? ""),
+      size: Number(result.size ?? 0),
+    };
   },
 
   async openPdfPreview(url: string, cacheKey: string): Promise<number> {

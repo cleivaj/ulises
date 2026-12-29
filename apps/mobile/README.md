@@ -1,7 +1,7 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.5.0 Híbrida + offline + PDF in-app**
+a **mesma** do site, sem duplicação. Estado atual: **v0.5.1 Híbrida + offline + PDF in-app + share sheet**
 — login, explorador Cloud, previews, versões, partilhas, lixeira, gestor de
 ficheiros locais com **All files access** (armazenamento interno + SD card),
 transferências Local ↔ Cloud (ficheiros e pastas recursivas), copiar/mover/criar/
@@ -208,6 +208,20 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
   anterior/próxima, contador `Page X / Y`, zoom 75%–300%, retry e “Open in
   browser”; o botão Download continua disponível. PDFs protegidos por password
   mostram erro claro. Na web mantém-se o `<iframe>` nativo do browser.
+
+## Marco v0.5.1 — Partilhar ficheiros Cloud com outras apps
+
+- Ação **Share to apps** nos ficheiros Cloud (e botão **Share to apps** no modal
+  de preview): descarrega o ficheiro para a cache temporária da app
+  (`cacheDir/share/<id>-v<version>/<nome>` via `saveDownloadToCache`) e abre o
+  share sheet nativo Android (Gmail, WhatsApp, Drive, etc.). Se o ficheiro já
+  estiver pinned offline, partilha diretamente a cópia offline (funciona sem
+  rede).
+- A antiga ação de link público passou a chamar-se **Share link** (mantém o
+  modal de partilha do Ulises). Ficheiros locais/offline continuam a usar o
+  share sheet nativo na seleção ou na linha.
+- Pastas Cloud continuam a usar **Download as ZIP**, que na app abre a share
+  sheet nativa com o ZIP.
 
 ## Próximos passos (planeado)
 
