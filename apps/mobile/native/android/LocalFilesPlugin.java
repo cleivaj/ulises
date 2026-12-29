@@ -1045,6 +1045,83 @@ public class LocalFilesPlugin extends Plugin {
         });
     }
 
+    private static String safeStorageSegment(String value, String fallback) {
+        if (value == null) return fallback;
+        String cleaned = value.replaceAll("[^A-Za-z0-9._-]", "_");
+        if (cleaned.isEmpty() || cleaned.equals(".") || cleaned.equals("..")) return fallback;
+        return cleaned;
+    }
+
+    /**
+     * Cache offline/pin: descarrega um ficheiro Cloud para o armazenamento
+     * privado da app (filesDir/offline/files/<fileId>/<name>) para poder ser
+     * aberto sem internet. Não precisa de All files access.
+     */
+    @PluginMethod
+    public void saveDownloadToOffline(PluginCall call) {
+        String urlString = call.getString("url");
+        String fileId = call.getString("fileId");
+        String name = call.getString("name");
+        JSObject headers = call.getObject("headers");
+        if (urlString == null || fileId == null || name == null || name.trim().isEmpty()) {
+            call.reject("url, fileId and name are required");
+            return;
+        }
+        String safeId = safeStorageSegment(fileId, "file");
+        String safeName = safeStorageSegment(name.trim(), "download");
+        runAsync(() -> {
+            File target = null;
+            try {
+                File root = new File(getContext().getFilesDir(), "offline/files/" + safeId);
+                if (!root.exists() && !root.mkdirs()) {
+                    call.reject("Could not create offline storage");
+                    return;
+                }
+                target = new File(root, safeName);
+                if (target.exists() && !target.delete()) {
+                    call.reject("Could not replace existing offline file");
+                    return;
+                }
+                streamUrlToFile(urlString, headers, target);
+                JSObject result = new JSObject();
+                result.put("localUri", Uri.fromFile(target).toString());
+                result.put("size", target.length());
+                call.resolve(result);
+            } catch (Exception e) {
+                if (target != null && target.exists()) {
+                    try {
+                        target.delete();
+                    } catch (Exception ignored) {}
+                }
+                call.reject("Could not save offline copy: " + e.getMessage());
+            }
+        });
+    }
+
+    /** Remove um ficheiro da cache offline privada da app (valida o caminho). */
+    @PluginMethod
+    public void deleteOfflineFile(PluginCall call) {
+        String uriString = call.getString("uri");
+        if (uriString == null) {
+            call.reject("uri is required");
+            return;
+        }
+        runAsync(() -> {
+            try {
+                File file = fileFromUri(uriString);
+                File offlineRoot = new File(getContext().getFilesDir(), "offline");
+                if (file == null || !isSameOrInside(offlineRoot, file)) {
+                    call.reject("Not an offline cache file");
+                    return;
+                }
+                if (file.exists()) file.delete();
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Could not delete offline file: " + e.getMessage());
+            }
+        });
+    }
+
     /**
      * Abre um ficheiro local com outra app do Android (chooser "Open with"),
      * expondo-o temporariamente via FileProvider (content:// com grant de leitura).

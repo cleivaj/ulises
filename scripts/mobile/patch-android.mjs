@@ -187,8 +187,14 @@ if (existsSync(filePathsPath)) {
       "</paths>",
       '    <root-path name="ulises_root" path="." />\n</paths>',
     );
-    writeFileSync(filePathsPath, filePaths);
   }
+  if (!filePaths.includes("<files-path")) {
+    filePaths = filePaths.replace(
+      "</paths>",
+      '    <files-path name="ulises_files" path="." />\n</paths>',
+    );
+  }
+  writeFileSync(filePathsPath, filePaths);
 }
 
 console.log(

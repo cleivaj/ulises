@@ -57,6 +57,13 @@ interface NativeLocalFilesPlugin {
   }): Promise<LocalEntry>;
   extractZip(options: { uri: string; parentUri: string }): Promise<LocalEntry>;
   search(options: { rootUri: string; query: string }): Promise<{ entries: LocalEntry[] }>;
+  saveDownloadToOffline(options: {
+    url: string;
+    fileId: string;
+    name: string;
+    headers?: Record<string, string>;
+  }): Promise<{ localUri: string; size: number }>;
+  deleteOfflineFile(options: { uri: string }): Promise<void>;
 }
 
 const NativeLocalFiles = registerPlugin<NativeLocalFilesPlugin>("LocalFiles");
@@ -162,6 +169,25 @@ export const localFiles = {
     requireAvailable();
     const result = await NativeLocalFiles.search({ rootUri, query });
     return (result.entries ?? []).map(normalizeEntry);
+  },
+
+  async saveDownloadToOffline(options: {
+    url: string;
+    fileId: string;
+    name: string;
+    headers?: Record<string, string>;
+  }): Promise<{ localUri: string; size: number }> {
+    requireAvailable();
+    const result = await NativeLocalFiles.saveDownloadToOffline(options);
+    return {
+      localUri: String(result.localUri ?? ""),
+      size: Number(result.size ?? 0),
+    };
+  },
+
+  async deleteOfflineFile(uri: string): Promise<void> {
+    requireAvailable();
+    await NativeLocalFiles.deleteOfflineFile({ uri });
   },
 
   async listRoots(): Promise<LocalRoot[]> {

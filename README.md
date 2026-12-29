@@ -373,15 +373,17 @@ device build it must point to an API reachable from the phone (LAN IP or HTTPS d
 `localhost`, and the storage bucket CORS must allow the Capacitor origins
 (`capacitor://localhost`, `https://localhost`).
 
-**Hybrid Local files (Android, v0.3):** the sidebar has **Local files** next to
+**Hybrid Local files + offline (Android, v0.4):** the sidebar has **Local files** next to
 **My files** (Cloud). On Android it uses **All files access** (`MANAGE_EXTERNAL_STORAGE`)
 to show **Internal storage** + SD cards automatically (no per-folder SAF picker),
 manage local files (copy/move, rename/delete, ZIP create/extract, share sheet,
 recursive search, favorites/recents, open with other apps), select files/folders
 and **Upload to Cloud** (recursive folder upload, streaming single/multipart),
 and use **Save to device** / **Save folder to device** to download cloud
-files/folders into device storage. Cloud also has server-side **Copy** (`POST
-/files/:id/copy`). Intent filters let Ulises handle `ACTION_VIEW` for folders
+files/folders into device storage. **Offline** lets you pin files/folders to
+app-private storage for offline viewing, and queues uploads/downloads started
+without network until connectivity returns. Cloud also has server-side **Copy**
+(`POST /files/:id/copy`). Intent filters let Ulises handle `ACTION_VIEW` for folders
 and all files (`*/*`) from other apps; tapping a local file opens it in another app
 via FileProvider + “Open with”, while the checkbox selects it for upload. Android has no public API to force a third-party app
 as the universal default file manager or replace the system picker (DocumentsUI);

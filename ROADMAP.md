@@ -128,7 +128,9 @@ Phase 1 is complete. Shipped across milestones:
       native share sheet, open-with, recursive local search, favorites/recents
 - [x] Intent filters `*/*` + directories so Ulises can be selected as default file
       manager where Android/OEM allows
-- [ ] Mobile offline cache/pin, background folder backup/uploads (next)
+- [x] Mobile offline cache/pin (pinned files/folders in app-private storage,
+      offline viewer in sidebar, offline upload/download persistent queues)
+- [ ] Mobile background folder backup/background native transfers (pending by request)
 
 ## Phase 2 — Sync & desktop
 

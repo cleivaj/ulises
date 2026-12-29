@@ -17,9 +17,11 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
+  CloudOff,
   CloudUpload,
   Copy,
   Download,
+  FileDown,
   Eye,
   FolderInput,
   FolderOpen,
@@ -33,6 +35,8 @@ import {
   Menu,
   Pause,
   Pencil,
+  Pin,
+  PinOff,
   Play,
   Plus,
   RefreshCw,
@@ -41,6 +45,7 @@ import {
   Share2,
   Trash2,
   Upload,
+  UploadCloud,
   Users,
   X,
 } from "lucide-react";
@@ -66,6 +71,7 @@ import { FolderPicker } from "./FolderPicker";
 import { MembersModal } from "./MembersModal";
 import { LocalExplorer } from "./LocalExplorer";
 import { LocalFolderPicker } from "./LocalFolderPicker";
+import { OfflineExplorer } from "./OfflineExplorer";
 import { ApkDownloadLink } from "./ApkDownloadLink";
 import { PreviewModal } from "./PreviewModal";
 import { PromptModal } from "./PromptModal";
@@ -87,13 +93,30 @@ import {
   type LocalEntry,
 } from "@/lib/localFiles";
 import {
+  addQueuedDownloadJob,
+  addQueuedUploadJob,
+  getOfflineEntries,
+  getQueuedDownloadJobs,
+  getQueuedUploadJobs,
+  isNetworkError,
+  isOnline,
+  pinCloudEntry,
+  removeQueuedDownloadJob,
+  removeQueuedUploadJob,
+  subscribeOfflineChanges,
+  unpinOfflineRoot,
+  type OfflineEntry,
+  type QueuedDownloadJob,
+  type QueuedUploadJob,
+} from "@/lib/offline";
+import {
   btnPrimary,
   btnSecondary,
   iconBtn,
   inputClass,
 } from "@/lib/styles";
 
-type View = "files" | "trash" | "local";
+type View = "files" | "trash" | "local" | "offline";
 
 type UploadTaskStatus = "uploading" | "paused" | "done" | "error";
 
@@ -244,6 +267,12 @@ export function Explorer() {
   const [copyTarget, setCopyTarget] = useState<FileEntryDTO | null>(null);
   const [localAvailable, setLocalAvailable] = useState(false);
   const [pendingExternalUri, setPendingExternalUri] = useState<string | null>(null);
+  const [offlineEntries, setOfflineEntries] = useState<OfflineEntry[]>([]);
+  const [pinningId, setPinningId] = useState<string | null>(null);
+  const [queuedUploadJobs, setQueuedUploadJobs] = useState<QueuedUploadJob[]>([]);
+  const [queuedDownloadJobs, setQueuedDownloadJobs] = useState<QueuedDownloadJob[]>([]);
+  const [online, setOnline] = useState(true);
+  const [queueTick, setQueueTick] = useState(0);
 
   useEffect(() => {
     setLocalAvailable(isLocalFilesAvailable());
@@ -294,6 +323,35 @@ export function Explorer() {
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  useEffect(() => {
+    const sync = () => {
+      setOfflineEntries(getOfflineEntries());
+      setQueuedUploadJobs(getQueuedUploadJobs());
+      setQueuedDownloadJobs(getQueuedDownloadJobs());
+      setOnline(isOnline());
+    };
+    sync();
+    const unsubscribe = subscribeOfflineChanges(sync);
+    const onOnline = () => {
+      queueBackoffUntilRef.current = 0;
+      sync();
+      setQueueTick((tick) => tick + 1);
+    };
+    const onOffline = () => sync();
+    const onFocus = () => setQueueTick((tick) => tick + 1);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("focus", onFocus);
+    const interval = window.setInterval(() => setQueueTick((tick) => tick + 1), 30000);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(interval);
+    };
+  }, []);
+
   // Status bar: ícones escuros no ecrã claro; claros quando o drawer escuro abre.
   useEffect(() => {
     if (nativePlatform() !== "android") return;
@@ -325,6 +383,18 @@ export function Explorer() {
   const uploadControlsRef = useRef<Map<string, UploadControl>>(new Map());
   const uploadSessionsRef = useRef<Map<string, ActiveUploadSession>>(new Map());
   const uploadRetryRef = useRef<Map<string, RetryableUpload>>(new Map());
+  const uploadLocalEntriesRef = useRef<
+    (
+      entries: LocalEntry[],
+      parentId: string | null,
+      options?: { fromQueue?: boolean },
+    ) => Promise<void>
+  >(async () => undefined);
+  const processQueuedDownloadRef = useRef<
+    (job: QueuedDownloadJob) => Promise<void>
+  >(async () => undefined);
+  const processingQueueRef = useRef(false);
+  const queueBackoffUntilRef = useRef(0);
 
   const isSearchMode = searchQuery !== null;
   const canUpload = view === "files" && !isSearchMode;
@@ -464,7 +534,7 @@ export function Explorer() {
     const ctx = contextRef.current;
     if (ctx.searchQuery !== null) await executeSearch(ctx.searchQuery);
     else if (ctx.view === "trash") await loadTrash();
-    else if (ctx.view === "local") {
+    else if (ctx.view === "local" || ctx.view === "offline") {
       await loadUsage();
       return;
     } else await loadFolder(ctx.folderId);
@@ -549,6 +619,17 @@ export function Explorer() {
     setError(null);
     setNotice(null);
     setView("local");
+  };
+
+  const openOffline = () => {
+    setSearchQuery(null);
+    setSearchInput("");
+    setSearchResults([]);
+    setSearchTotal(0);
+    setMobileNavOpen(false);
+    setError(null);
+    setNotice(null);
+    setView("offline");
   };
 
   const submitSearch = (event: FormEvent) => {
@@ -940,6 +1021,35 @@ export function Explorer() {
         setUploads((prev) => prev.filter((task) => task.id !== taskId));
         return;
       }
+      if (
+        source.kind === "local" &&
+        source.uri &&
+        !target.targetFileId &&
+        isNetworkError(err) &&
+        !control.cancelled
+      ) {
+        if (session) abortUploadSession(session.uploadId);
+        uploadControlsRef.current.delete(taskId);
+        uploadSessionsRef.current.delete(taskId);
+        uploadRetryRef.current.delete(taskId);
+        setUploads((prev) => prev.filter((task) => task.id !== taskId));
+        addQueuedUploadJob(
+          [
+            {
+              uri: source.uri,
+              name: source.name,
+              isDirectory: false,
+              size: source.size,
+              lastModified: Date.now(),
+              mimeType: source.mimeType,
+            },
+          ],
+          target.parentId,
+        );
+        queueBackoffUntilRef.current = Date.now() + 20000;
+        setNotice(`Queued offline upload: ${source.name}`);
+        return;
+      }
       patchUpload(taskId, { status: "error", error: getErrorMessage(err) });
     }
   };
@@ -975,7 +1085,23 @@ export function Explorer() {
   const uploadLocalEntries = async (
     entries: LocalEntry[],
     parentId: string | null,
+    options: { fromQueue?: boolean } = {},
   ): Promise<void> => {
+    const queueOffline = () => {
+      addQueuedUploadJob(entries, parentId);
+      queueBackoffUntilRef.current = Date.now() + 20000;
+      setNotice(
+        `Queued offline upload: ${
+          entries.length === 1 ? entries[0].name : `${entries.length} items`
+        }`,
+      );
+    };
+    if (!isOnline()) {
+      if (options.fromQueue) throw new Error("Network offline");
+      queueOffline();
+      return;
+    }
+
     const planned: { source: UploadSource; parentId: string | null }[] = [];
 
     const walk = async (localEntries: LocalEntry[], cloudParentId: string | null) => {
@@ -993,7 +1119,15 @@ export function Explorer() {
       }
     };
 
-    await walk(entries, parentId);
+    try {
+      await walk(entries, parentId);
+    } catch (err) {
+      if (isNetworkError(err) && !options.fromQueue) {
+        queueOffline();
+        return;
+      }
+      throw err;
+    }
     if (planned.length === 0) return;
 
     setNotice(null);
@@ -1014,6 +1148,7 @@ export function Explorer() {
       }
     })();
   };
+  uploadLocalEntriesRef.current = uploadLocalEntries;
 
   const ensureLocalFolder = async (parentUri: string, desiredName: string) => {
     for (let i = 0; i < 100; i++) {
@@ -1051,7 +1186,7 @@ export function Explorer() {
     }
   };
 
-  const saveCloudEntryToLocal = async (
+  const saveCloudEntryToLocalNow = async (
     target: FileEntryDTO,
     parentUri: string,
     label: string,
@@ -1076,6 +1211,129 @@ export function Explorer() {
     });
     setNotice(`Saved “${target.name}” to ${label}`);
   };
+
+  const saveCloudEntryToLocal = async (
+    target: FileEntryDTO,
+    parentUri: string,
+    label: string,
+  ) => {
+    if (!isOnline()) {
+      addQueuedDownloadJob(target, parentUri, label);
+      setNotice(`Queued offline: “${target.name}” will be saved when online`);
+      return;
+    }
+    try {
+      await saveCloudEntryToLocalNow(target, parentUri, label);
+    } catch (err) {
+      if (isNetworkError(err)) {
+        addQueuedDownloadJob(target, parentUri, label);
+        queueBackoffUntilRef.current = Date.now() + 20000;
+        setNotice(`Queued offline: “${target.name}” will be saved when online`);
+        return;
+      }
+      throw err;
+    }
+  };
+  processQueuedDownloadRef.current = async (job) => {
+    await saveCloudEntryToLocalNow(job.entry, job.parentUri, job.label);
+  };
+
+  const toggleOffline = async (item: FileEntryDTO) => {
+    if (pinningId) return;
+    const record = offlineEntries.find((entry) => entry.id === item.id);
+    if (record) {
+      const rootRecord = offlineEntries.find((entry) => entry.id === record.rootId);
+      const rootName = rootRecord?.name ?? item.name;
+      if (!window.confirm(`Remove offline copy of "${rootName}" from this device?`)) {
+        return;
+      }
+      setPinningId(item.id);
+      setError(null);
+      try {
+        await unpinOfflineRoot(record.rootId);
+        setNotice(`Removed offline copy of “${rootName}”`);
+      } catch (err) {
+        setError(getErrorMessage(err));
+      } finally {
+        setPinningId(null);
+      }
+      return;
+    }
+    setPinningId(item.id);
+    setError(null);
+    try {
+      await pinCloudEntry(item, (done, total) => {
+        if (total > 0) setNotice(`Saving “${item.name}” offline (${done}/${total})…`);
+      });
+      setNotice(
+        item.kind === "FOLDER"
+          ? `Folder “${item.name}” available offline`
+          : `“${item.name}” available offline`,
+      );
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setPinningId(null);
+    }
+  };
+
+  // Processa filas offline quando a ligação volta (ou a cada 30 s / foco).
+  useEffect(() => {
+    if (!online || processingQueueRef.current) return;
+    if (Date.now() < queueBackoffUntilRef.current) return;
+    if (queuedUploadJobs.length === 0 && queuedDownloadJobs.length === 0) return;
+    processingQueueRef.current = true;
+    void (async () => {
+      let networkFailed = false;
+      try {
+        for (const job of getQueuedUploadJobs()) {
+          if (!isOnline()) {
+            networkFailed = true;
+            break;
+          }
+          removeQueuedUploadJob(job.id);
+          setQueuedUploadJobs(getQueuedUploadJobs());
+          try {
+            await uploadLocalEntriesRef.current(job.entries, job.parentId, {
+              fromQueue: true,
+            });
+          } catch (err) {
+            if (isNetworkError(err) || !isOnline()) {
+              addQueuedUploadJob(job.entries, job.parentId);
+              networkFailed = true;
+              break;
+            }
+            setError(getErrorMessage(err));
+          }
+        }
+        if (!networkFailed) {
+          for (const job of getQueuedDownloadJobs()) {
+            if (!isOnline()) {
+              networkFailed = true;
+              break;
+            }
+            removeQueuedDownloadJob(job.id);
+            setQueuedDownloadJobs(getQueuedDownloadJobs());
+            try {
+              await processQueuedDownloadRef.current(job);
+            } catch (err) {
+              if (isNetworkError(err) || !isOnline()) {
+                addQueuedDownloadJob(job.entry, job.parentUri, job.label);
+                networkFailed = true;
+                break;
+              }
+              setError(getErrorMessage(err));
+            }
+          }
+        }
+      } finally {
+        processingQueueRef.current = false;
+        if (networkFailed) queueBackoffUntilRef.current = Date.now() + 20000;
+        setQueuedUploadJobs(getQueuedUploadJobs());
+        setQueuedDownloadJobs(getQueuedDownloadJobs());
+      }
+    })();
+  }, [online, queuedUploadJobs, queuedDownloadJobs, queueTick]);
 
   const handleNewVersion = (file: File, target: FileEntryDTO) => {
     const taskId = localId();
@@ -1271,6 +1529,25 @@ export function Explorer() {
           () => requestNewVersion(item),
         ),
         actionButton("Versions", <History className="h-4 w-4" />, () => setVersionsTarget(item)),
+      );
+    }
+
+    if (localAvailable) {
+      const pinned = offlineEntries.some((entry) => entry.id === item.id);
+      const pinBusy = pinningId === item.id;
+      buttons.push(
+        actionButton(
+          pinned ? "Remove offline copy" : "Make available offline",
+          pinBusy ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : pinned ? (
+            <PinOff className="h-4 w-4" />
+          ) : (
+            <Pin className="h-4 w-4" />
+          ),
+          () => void toggleOffline(item),
+          pinned ? "text-indigo-600" : "",
+        ),
       );
     }
 
@@ -1474,13 +1751,22 @@ export function Explorer() {
           <Cloud className="h-4.5 w-4.5" /> My files
         </button>
         {localAvailable && (
-          <button
-            type="button"
-            onClick={openLocal}
-            className={`${sideNavBase} ${view === "local" ? sideNavActive : sideNavIdle}`}
-          >
-            <FolderOpen className="h-4.5 w-4.5" /> Local files
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={openLocal}
+              className={`${sideNavBase} ${view === "local" ? sideNavActive : sideNavIdle}`}
+            >
+              <FolderOpen className="h-4.5 w-4.5" /> Local files
+            </button>
+            <button
+              type="button"
+              onClick={openOffline}
+              className={`${sideNavBase} ${view === "offline" ? sideNavActive : sideNavIdle}`}
+            >
+              <HardDriveDownload className="h-4.5 w-4.5" /> Offline
+            </button>
+          </>
         )}
         <button
           type="button"
@@ -1612,6 +1898,8 @@ export function Explorer() {
             externalUri={pendingExternalUri}
             onExternalUriHandled={() => setPendingExternalUri(null)}
           />
+        ) : view === "offline" ? (
+          <OfflineExplorer onOpenMenu={() => setMobileNavOpen(true)} />
         ) : (
           <>
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 bg-white/85 px-3 backdrop-blur sm:px-5">
@@ -1895,7 +2183,7 @@ export function Explorer() {
       </main>
 
       {/* Painel de transferências */}
-      {uploads.length > 0 && (
+      {(uploads.length > 0 || queuedUploadJobs.length > 0 || queuedDownloadJobs.length > 0) && (
         <div
           className="fixed right-4 z-40 w-[min(22rem,calc(100vw-2rem))] animate-scale-in rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"
           style={{ bottom: "calc(1rem + var(--safe-bottom))" }}
@@ -2020,6 +2308,65 @@ export function Explorer() {
               );
             })}
           </ul>
+          {(queuedUploadJobs.length > 0 || queuedDownloadJobs.length > 0) && (
+            <div className="mt-2 border-t border-slate-100 pt-2">
+              <p className="mb-1.5 px-1 text-[11px] font-medium uppercase tracking-wider text-amber-600">
+                {online ? "Sending queue…" : "Waiting for connection"}
+              </p>
+              <ul className="max-h-40 space-y-1.5 overflow-y-auto">
+                {queuedUploadJobs.map((job) => (
+                  <li
+                    key={job.id}
+                    className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2"
+                  >
+                    <UploadCloud className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-slate-700">
+                        {job.entries.length === 1
+                          ? job.entries[0].name
+                          : `${job.entries.length} items`}
+                      </span>
+                      <span className="block text-[11px] text-amber-700">Upload queued</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Remove queued upload"
+                      title="Remove queued upload"
+                      onClick={() => removeQueuedUploadJob(job.id)}
+                      className="rounded p-1 text-slate-400 transition hover:bg-amber-100 hover:text-rose-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+                {queuedDownloadJobs.map((job) => (
+                  <li
+                    key={job.id}
+                    className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2"
+                  >
+                    <FileDown className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-slate-700">
+                        {job.entry.name}
+                      </span>
+                      <span className="block text-[11px] text-amber-700">
+                        Download queued → {job.label}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Remove queued download"
+                      title="Remove queued download"
+                      onClick={() => removeQueuedDownloadJob(job.id)}
+                      className="rounded p-1 text-slate-400 transition hover:bg-amber-100 hover:text-rose-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
 

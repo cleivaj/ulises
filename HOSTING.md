@@ -209,7 +209,7 @@ abrem no browser do sistema (`@capacitor/browser`); ZIPs/blobs na app são grava
 na cache e abertos na share sheet (`@capacitor/filesystem` + `@capacitor/share`).
 As safe areas Android são tratadas pelo plugin core `SystemBars` (`insetsHandling:
 "css"` + variáveis `--safe-top/--safe-bottom` em `globals.css`). O service worker
-PWA fica desligado dentro da app nativa. A APK v0.3.0 é **Híbrida (gestor de ficheiros completo)**:
+PWA fica desligado dentro da app nativa. A APK v0.4.0 é **Híbrida + offline (cache/pin e filas offline)**:
 o plugin nativo `LocalFiles` (`apps/mobile/native/android/LocalFilesPlugin.java`,
 copiado/registado pelo `patch-android.mjs`) usa **All files access**
 (`MANAGE_EXTERNAL_STORAGE`) para listar automaticamente armazenamento interno e

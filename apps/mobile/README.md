@@ -1,14 +1,14 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.3.0 Híbrida (gestor de
-ficheiros completo)** — login, explorador Cloud, previews, versões, partilhas,
-lixeira, gestor de ficheiros locais com **All files access** (armazenamento
-interno + SD card), transferências Local ↔ Cloud (ficheiros e pastas
-recursivas), copiar/mover/criar/extrair ZIP, share sheet, pesquisa local,
-favoritos/recentes, intent filters `*/*` para abrir ficheiros/pastas com o
-Ulises, safe areas Android e atualizações automáticas (APK sideload, sem Play
-Store).
+a **mesma** do site, sem duplicação. Estado atual: **v0.4.0 Híbrida + offline**
+— login, explorador Cloud, previews, versões, partilhas, lixeira, gestor de
+ficheiros locais com **All files access** (armazenamento interno + SD card),
+transferências Local ↔ Cloud (ficheiros e pastas recursivas), copiar/mover/criar/
+extrair ZIP, share sheet, pesquisa local, favoritos/recentes, cache offline/pin
+de ficheiros e pastas, fila offline de uploads/downloads, intent filters `*/*`
+para abrir ficheiros/pastas com o Ulises, safe areas Android e atualizações
+automáticas (APK sideload, sem Play Store).
 
 ## Build no GitHub Actions (recomendado — sem Android Studio)
 
@@ -180,7 +180,26 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
 - **Intent filters** `*/*` + pastas para o Android oferecer o Ulises em “Abrir
   com”; abrir uma pasta/ficheiro externo mostra-o no explorador Local.
 
+## Marco v0.4 — Offline cache/pin + filas offline
+
+- **Pin offline (Cloud → armazenamento privado da app):** botão de pin em cada
+  ficheiro/pasta Cloud (`pinCloudEntry`/`pinCloudFile`/`pinCloudFolder`) e ecrã
+  **Offline** (sidebar) para navegar, abrir com outras apps, partilhar e remover
+  cópias offline. Ficheiros ficam em `filesDir/offline/files/<cloudId>/<nome>`
+  via `saveDownloadToOffline` (streaming, sem All files access); open/share usam
+  FileProvider (`<files-path>` no `file_paths.xml`). O menu Offline mostra
+  também a fila pendente e o estado online/offline.
+- **Fila offline de uploads:** ficheiros/pastas selected em Local files quando
+  offline (ou falha de rede) ficam em `localStorage` (`QueuedUploadJob`) e são
+  reenviados automaticamente quando a ligação volta (`online` event, foco da app
+  e retry a cada 30 s); aparecem no painel Transfers e no ecrã Offline.
+- **Fila offline de downloads:** “Save to device”/“Save folder to device” sem
+  rede fica em fila (`QueuedDownloadJob`) e corre quando online.
+- **Pins e filas persistem** entre arranques da app; o estado atualiza via
+  evento interno + evento `storage`.
+
 ## Próximos passos (planeado)
 
-- Cache offline/pin, backup automático de pastas e uploads/downloads em background.
-- Copiar/mover pastas Cloud com progresso dedicado; extração de ZIPs grandes em background.
+- Backup automático de pastas (ficou pendente por opção).
+- Uploads/downloads em background nativo persistente (foreground service) e
+  sincronização de pins mais recente (refresh offline copies).
