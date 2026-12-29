@@ -1,18 +1,25 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   CheckCircle2,
   ChevronRight,
   CloudUpload,
+  Copy,
+  FileArchive,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   HardDrive,
   Loader2,
   Menu,
+  PackageOpen,
   Pencil,
   RefreshCw,
+  Search,
+  Share2,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -28,12 +35,21 @@ import { formatBytes, formatDate } from "@/lib/format";
 import { btnPrimary, btnSecondary, iconBtn } from "@/lib/styles";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { FolderPicker } from "./FolderPicker";
+import { LocalFolderPicker } from "./LocalFolderPicker";
 import { PromptModal } from "./PromptModal";
 
 interface LocalCrumb {
   uri: string;
   name: string;
 }
+
+interface LocalPlace {
+  uri: string;
+  name: string;
+}
+
+const FAVORITES_KEY = "ulises.local.favorites.v1";
+const RECENTS_KEY = "ulises.local.recents.v1";
 
 function entryDate(entry: LocalEntry): string {
   if (!entry.lastModified) return "—";
@@ -45,6 +61,28 @@ function parentPath(path: string): string {
   return index <= 0 ? "/" : path.slice(0, index);
 }
 
+function parsePlaces(raw: string | null): LocalPlace[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is LocalPlace =>
+          item &&
+          typeof item.uri === "string" &&
+          typeof item.name === "string" &&
+          item.uri.startsWith("file://"),
+      )
+      .map((item) => ({ uri: item.uri, name: item.name }));
+  } catch {
+    return [];
+  }
+}
+
+const compactBtn =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50";
+
 export function LocalExplorer({
   onOpenMenu,
   onUploadToCloud,
@@ -52,7 +90,7 @@ export function LocalExplorer({
   onExternalUriHandled,
 }: {
   onOpenMenu: () => void;
-  onUploadToCloud: (entries: LocalEntry[], parentId: string | null) => void;
+  onUploadToCloud: (entries: LocalEntry[], parentId: string | null) => Promise<void>;
   externalUri?: string | null;
   onExternalUriHandled?: () => void;
 }) {
@@ -74,15 +112,70 @@ export function LocalExplorer({
   const [renameBusy, setRenameBusy] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [uploadPickerOpen, setUploadPickerOpen] = useState(false);
+  const [copyMove, setCopyMove] = useState<{
+    mode: "copy" | "move";
+    entries: LocalEntry[];
+  } | null>(null);
+  const [zipPromptOpen, setZipPromptOpen] = useState(false);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
+  const [zipEntries, setZipEntries] = useState<LocalEntry[]>([]);
+  const [zipInitialName, setZipInitialName] = useState("archive.zip");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<LocalEntry[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [favorites, setFavorites] = useState<LocalPlace[]>([]);
+  const [recents, setRecents] = useState<LocalPlace[]>([]);
+  const placesLoadedRef = useRef(false);
 
   const available = isLocalFilesAvailable();
   const current = crumbs[crumbs.length - 1] ?? null;
   const currentUri = current?.uri ?? null;
+  const searchActive = searchQuery.trim().length >= 2;
+  const displayEntries = searchActive ? searchResults : entries;
+
+  useEffect(() => {
+    try {
+      setFavorites(parsePlaces(localStorage.getItem(FAVORITES_KEY)));
+      setRecents(parsePlaces(localStorage.getItem(RECENTS_KEY)));
+    } catch {
+      // localStorage indisponível
+    }
+    placesLoadedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!placesLoadedRef.current) return;
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+    } catch {
+      // ignora quota/privacidade
+    }
+  }, [favorites]);
+
+  useEffect(() => {
+    if (!placesLoadedRef.current) return;
+    try {
+      localStorage.setItem(RECENTS_KEY, JSON.stringify(recents));
+    } catch {
+      // ignora quota/privacidade
+    }
+  }, [recents]);
+
+  const addRecent = useCallback((place: LocalPlace) => {
+    setRecents((prev) => {
+      const next = [place, ...prev.filter((item) => item.uri !== place.uri)].slice(0, 10);
+      return next;
+    });
+  }, []);
 
   const loadDirectory = useCallback(
     async (uri: string, nextCrumbs: LocalCrumb[], selectUri?: string) => {
       setLoading(true);
       setError(null);
+      setSearchQuery("");
+      setSearchResults([]);
+      setSearchLoading(false);
       try {
         const list = await localFiles.list(uri);
         setCrumbs(nextCrumbs);
@@ -92,13 +185,35 @@ export function LocalExplorer({
             ? new Set([selectUri])
             : new Set(),
         );
+        const last = nextCrumbs[nextCrumbs.length - 1];
+        if (last) addRecent({ uri: last.uri, name: last.name });
       } catch (err) {
         setError(getErrorMessage(err));
       } finally {
         setLoading(false);
       }
     },
-    [],
+    [addRecent],
+  );
+
+  const buildCrumbsForPath = useCallback(
+    (path: string): LocalCrumb[] | null => {
+      const root = roots.find((item) => {
+        const rootPath = pathFromFileUri(item.uri);
+        return rootPath && (path === rootPath || path.startsWith(`${rootPath}/`));
+      });
+      const rootPath = root ? pathFromFileUri(root.uri) : null;
+      if (!root || !rootPath) return null;
+      const next: LocalCrumb[] = [{ uri: root.uri, name: root.name }];
+      const relative = path === rootPath ? "" : path.slice(rootPath.length + 1);
+      let currentPath = rootPath;
+      for (const segment of relative.split("/").filter(Boolean)) {
+        currentPath = `${currentPath}/${segment}`;
+        next.push({ uri: fileUriFromPath(currentPath), name: segment });
+      }
+      return next;
+    },
+    [roots],
   );
 
   const loadStorage = useCallback(
@@ -126,11 +241,14 @@ export function LocalExplorer({
         const list = await localFiles.listRoots();
         setRoots(list);
         setSelected(new Set());
+        setSearchQuery("");
+        setSearchResults([]);
         if (openSingleRoot && list.length === 1) {
           const root = list[0];
           const children = await localFiles.list(root.uri);
           setCrumbs([{ uri: root.uri, name: root.name }]);
           setEntries(children);
+          addRecent({ uri: root.uri, name: root.name });
         } else {
           setCrumbs([]);
           setEntries([]);
@@ -141,15 +259,14 @@ export function LocalExplorer({
         setLoading(false);
       }
     },
-    [],
+    [addRecent],
   );
 
   useEffect(() => {
     void loadStorage(true);
   }, [loadStorage]);
 
-  // Depois de o utilizador ligar "All files access" nas Definições, ao voltar
-  // à app revalidamos automaticamente e carregamos o armazenamento.
+  // Ao voltar das Definições (All files access), revalida automaticamente.
   useEffect(() => {
     let disposed = false;
     let removeListener: (() => void) | null = null;
@@ -253,6 +370,34 @@ export function LocalExplorer({
     };
   }, [externalUri, accessGranted, handleIncomingUri, onExternalUriHandled]);
 
+  // Pesquisa recursiva na pasta atual (debounce 350 ms).
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (!currentUri || query.length < 2) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchLoading(true);
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const results = await localFiles.search(currentUri, query);
+          if (!cancelled) setSearchResults(results);
+        } catch (err) {
+          if (!cancelled) setError(getErrorMessage(err));
+        } finally {
+          if (!cancelled) setSearchLoading(false);
+        }
+      })();
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, currentUri]);
+
   const refresh = () => {
     if (currentUri) void loadDirectory(currentUri, crumbs);
     else void loadStorage(false);
@@ -262,9 +407,20 @@ export function LocalExplorer({
     void loadStorage(false);
   };
 
+  const openFolderByUri = (uri: string) => {
+    const path = pathFromFileUri(uri);
+    const nextCrumbs = path ? buildCrumbsForPath(path) : null;
+    if (nextCrumbs) void loadDirectory(uri, nextCrumbs);
+    else setError("This folder is no longer available.");
+  };
+
   const openEntry = async (entry: LocalEntry) => {
     if (entry.isDirectory) {
-      void loadDirectory(entry.uri, [...crumbs, { uri: entry.uri, name: entry.name }]);
+      if (searchActive) {
+        openFolderByUri(entry.uri);
+      } else {
+        void loadDirectory(entry.uri, [...crumbs, { uri: entry.uri, name: entry.name }]);
+      }
       return;
     }
     setError(null);
@@ -293,19 +449,28 @@ export function LocalExplorer({
     });
   };
 
-  const files = useMemo(() => entries.filter((entry) => !entry.isDirectory), [entries]);
   const selectedEntries = useMemo(
-    () => files.filter((entry) => selected.has(entry.uri)),
-    [files, selected],
+    () => displayEntries.filter((entry) => selected.has(entry.uri)),
+    [displayEntries, selected],
   );
-  const allFilesSelected = files.length > 0 && files.every((entry) => selected.has(entry.uri));
+  const selectedFiles = useMemo(
+    () => selectedEntries.filter((entry) => !entry.isDirectory),
+    [selectedEntries],
+  );
+  const allSelected =
+    displayEntries.length > 0 && displayEntries.every((entry) => selected.has(entry.uri));
 
   const toggleSelectAll = () => {
-    if (allFilesSelected) {
+    if (allSelected) {
       setSelected(new Set());
     } else {
-      setSelected(new Set(files.map((entry) => entry.uri)));
+      setSelected(new Set(displayEntries.map((entry) => entry.uri)));
     }
+  };
+
+  const reloadAfterMutation = async () => {
+    if (currentUri) await loadDirectory(currentUri, crumbs);
+    else await loadStorage(false);
   };
 
   const createFolder = (name: string) => {
@@ -357,7 +522,7 @@ export function LocalExplorer({
         next.delete(entry.uri);
         return next;
       });
-      if (currentUri) await loadDirectory(currentUri, crumbs);
+      await reloadAfterMutation();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -365,18 +530,97 @@ export function LocalExplorer({
     }
   };
 
-  const title = current
-    ? current.name
-    : accessGranted
-      ? "Local files"
-      : "Local files";
+  const deleteSelected = async () => {
+    if (selectedEntries.length === 0) return;
+    const question =
+      selectedEntries.length === 1
+        ? `Delete "${selectedEntries[0].name}"? This cannot be undone.`
+        : `Delete ${selectedEntries.length} selected items? Folders inside are deleted recursively. This cannot be undone.`;
+    if (!window.confirm(question)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      for (const entry of selectedEntries) {
+        await localFiles.delete(entry.uri);
+      }
+      setSelected(new Set());
+      await reloadAfterMutation();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const shareSelected = async () => {
+    if (selectedFiles.length === 0) return;
+    setError(null);
+    try {
+      await localFiles.shareFiles(selectedFiles.map((entry) => entry.uri));
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
+  const extractZip = async (entry: LocalEntry) => {
+    if (!currentUri) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await localFiles.extractZip(entry.uri, currentUri);
+      await reloadAfterMutation();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createZip = (name: string) => {
+    if (!currentUri || zipEntries.length === 0) return;
+    setZipBusy(true);
+    setZipError(null);
+    void (async () => {
+      try {
+        await localFiles.createZip(
+          zipEntries.map((entry) => entry.uri),
+          currentUri,
+          name,
+        );
+        setZipPromptOpen(false);
+        setSelected(new Set());
+        await reloadAfterMutation();
+      } catch (err) {
+        setZipError(getErrorMessage(err));
+      } finally {
+        setZipBusy(false);
+      }
+    })();
+  };
+
+  const toggleFavoriteCurrent = () => {
+    if (!current) return;
+    setFavorites((prev) =>
+      prev.some((item) => item.uri === current.uri)
+        ? prev.filter((item) => item.uri !== current.uri)
+        : [{ uri: current.uri, name: current.name }, ...prev],
+    );
+  };
+
+  const title = current ? current.name : "Local files";
   const subtitle = !available
     ? "Android app only"
     : accessGranted === false
       ? "All files access needed"
       : current
-        ? `${entries.length} ${entries.length === 1 ? "item" : "items"} on this device`
+        ? searchActive
+          ? searchLoading
+            ? "Searching…"
+            : `${displayEntries.length} ${displayEntries.length === 1 ? "match" : "matches"} for “${searchQuery.trim()}”`
+          : `${entries.length} ${entries.length === 1 ? "item" : "items"} on this device`
         : `${roots.length} ${roots.length === 1 ? "storage location" : "storage locations"}`;
+
+  const currentIsFavorite = !!currentUri && favorites.some((item) => item.uri === currentUri);
 
   const rowIcon = (entry: LocalEntry) => (
     <FileTypeIcon
@@ -394,12 +638,10 @@ export function LocalExplorer({
       <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-50">
         <HardDrive className="h-8 w-8 text-indigo-500" />
       </div>
-      <h2 className="mt-4 text-lg font-semibold text-slate-800">
-        Make Ulises your file manager
-      </h2>
+      <h2 className="mt-4 text-lg font-semibold text-slate-800">Make Ulises your file manager</h2>
       <p className="mt-2 max-w-md text-sm leading-relaxed text-slate-500">
-        To browse and manage all files on your phone — internal storage and SD card —
-        without picking folders one by one, Android requires you to enable{" "}
+        To browse and manage all files on your phone — internal storage and SD card — without
+        picking folders one by one, Android requires you to enable{" "}
         <span className="font-medium text-slate-700">All files access</span> for Ulises.
       </p>
       <button
@@ -417,16 +659,51 @@ export function LocalExplorer({
       </button>
       {accessHint && (
         <p className="mt-3 max-w-md text-xs leading-relaxed text-indigo-600">
-          In the Android screen, enable “Allow access to manage all files” for Ulises,
-          then come back — this screen updates automatically.
+          In the Android screen, enable “Allow access to manage all files” for Ulises, then come
+          back — this screen updates automatically.
         </p>
       )}
       <p className="mt-4 max-w-md text-[11px] leading-relaxed text-slate-400">
-        Path: Settings → Apps → Special app access → All files access → Ulises. You can
-        revoke it at any time. Ulises only changes files when you ask.
+        Path: Settings → Apps → Special app access → All files access → Ulises. You can revoke it
+        at any time. Ulises only changes files when you ask.
       </p>
     </div>
   );
+
+  const renderPlaces = (label: string, places: LocalPlace[], icon: ReactNode) => {
+    if (places.length === 0) return null;
+    return (
+      <div>
+        <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+          {label}
+        </h2>
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="divide-y divide-slate-100">
+            {places.map((place) => (
+              <button
+                key={place.uri}
+                type="button"
+                onClick={() => openFolderByUri(place.uri)}
+                className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-slate-50/80"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100">
+                  {icon}
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium text-slate-800">
+                    {place.name}
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs text-slate-400">
+                    {pathFromFileUri(place.uri) ?? place.uri}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   const renderRoots = () => {
     if (roots.length === 0) {
@@ -437,8 +714,8 @@ export function LocalExplorer({
           </div>
           <h2 className="mt-4 text-base font-semibold text-slate-800">No storage found</h2>
           <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">
-            Android did not report any accessible storage volume. Refresh or check that
-            All files access is enabled for Ulises.
+            Android did not report any accessible storage volume. Refresh or check that All files
+            access is enabled for Ulises.
           </p>
           <button type="button" onClick={refresh} className={`${btnSecondary} mt-5`}>
             <RefreshCw className="h-4 w-4" /> Refresh
@@ -448,39 +725,74 @@ export function LocalExplorer({
     }
 
     return (
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="divide-y divide-slate-100">
-          {roots.map((root) => (
-            <div
-              key={root.uri}
-              className="flex items-center gap-3 px-4 py-3 transition hover:bg-slate-50/80"
-            >
-              <button
-                type="button"
-                onClick={() => void loadDirectory(root.uri, [{ uri: root.uri, name: root.name }])}
-                className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
+      <div className="space-y-5">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="divide-y divide-slate-100">
+            {roots.map((root) => (
+              <div
+                key={root.uri}
+                className="flex items-center gap-3 px-4 py-3 transition hover:bg-slate-50/80"
               >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50">
-                  <HardDrive className="h-5 w-5 text-amber-500" />
-                </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium text-slate-800">
-                    {root.name}
+                <button
+                  type="button"
+                  onClick={() => void loadDirectory(root.uri, [{ uri: root.uri, name: root.name }])}
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50">
+                    <HardDrive className="h-5 w-5 text-amber-500" />
                   </span>
-                  <span className="mt-0.5 block text-xs text-slate-400">
-                    Device storage · full access
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-slate-800">
+                      {root.name}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-slate-400">
+                      Device storage · full access
+                    </span>
                   </span>
-                </span>
-              </button>
-            </div>
-          ))}
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
+        {renderPlaces(
+          "Favorites",
+          favorites,
+          <Star className="h-4 w-4 text-amber-500" fill="currentColor" />,
+        )}
+        {renderPlaces(
+          "Recent folders",
+          recents,
+          <FolderOpen className="h-4 w-4 text-slate-400" />,
+        )}
       </div>
     );
   };
 
   const renderEntries = () => {
-    if (entries.length === 0) {
+    if (searchActive && displayEntries.length === 0) {
+      return (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white/60 px-6 py-14 text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100">
+            <Search className="h-7 w-7 text-slate-400" />
+          </div>
+          <h2 className="mt-4 text-base font-semibold text-slate-800">
+            {searchLoading ? "Searching…" : `No matches for “${searchQuery.trim()}”`}
+          </h2>
+          <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">
+            Search looks recursively inside this folder and its subfolders.
+          </p>
+          <button
+            type="button"
+            onClick={() => setSearchQuery("")}
+            className={`${btnSecondary} mt-5`}
+          >
+            Clear search
+          </button>
+        </div>
+      );
+    }
+
+    if (displayEntries.length === 0) {
       return (
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-white/60 px-6 py-14 text-center">
           <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100">
@@ -507,8 +819,9 @@ export function LocalExplorer({
     return (
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="divide-y divide-slate-100">
-          {entries.map((entry) => {
+          {displayEntries.map((entry) => {
             const checked = selected.has(entry.uri);
+            const isZip = !entry.isDirectory && entry.name.toLowerCase().endsWith(".zip");
             return (
               <div
                 key={entry.uri}
@@ -516,17 +829,13 @@ export function LocalExplorer({
                   checked ? "bg-indigo-50/70" : "hover:bg-slate-50/80"
                 }`}
               >
-                {entry.isDirectory ? (
-                  <span className="h-4 w-4 shrink-0" aria-hidden="true" />
-                ) : (
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleSelected(entry.uri)}
-                    aria-label={`Select ${entry.name}`}
-                    className="h-4 w-4 shrink-0 accent-indigo-600"
-                  />
-                )}
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleSelected(entry.uri)}
+                  aria-label={`Select ${entry.name}`}
+                  className="h-4 w-4 shrink-0 accent-indigo-600"
+                />
                 <button
                   type="button"
                   onClick={() => void openEntry(entry)}
@@ -539,15 +848,30 @@ export function LocalExplorer({
                     <span className="block truncate text-sm font-medium text-slate-800">
                       {entry.name}
                     </span>
-                    <span className="mt-0.5 block text-xs text-slate-400">
+                    <span className="mt-0.5 block truncate text-xs text-slate-400">
                       {entry.isDirectory
                         ? `Folder · ${entryDate(entry)}`
                         : `${formatBytes(entry.size)} · ${entryDate(entry)}`}
+                      {searchActive && pathFromFileUri(entry.uri)
+                        ? ` · ${parentPath(pathFromFileUri(entry.uri) ?? "")}`
+                        : ""}
                     </span>
                   </span>
                 </button>
 
                 <div className="flex shrink-0 items-center gap-0.5">
+                  {isZip && currentUri && (
+                    <button
+                      type="button"
+                      title="Extract ZIP"
+                      aria-label={`Extract ${entry.name}`}
+                      disabled={busy}
+                      onClick={() => void extractZip(entry)}
+                      className={iconBtn}
+                    >
+                      <PackageOpen className="h-4 w-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     title="Rename"
@@ -625,6 +949,18 @@ export function LocalExplorer({
           })}
         </nav>
 
+        {currentUri && (
+          <button
+            type="button"
+            title={currentIsFavorite ? "Remove from favorites" : "Add to favorites"}
+            aria-label={currentIsFavorite ? "Remove from favorites" : "Add to favorites"}
+            onClick={toggleFavoriteCurrent}
+            className={`${iconBtn} ${currentIsFavorite ? "text-amber-500 hover:text-amber-600" : ""}`}
+          >
+            <Star className="h-4 w-4" fill={currentIsFavorite ? "currentColor" : "none"} />
+          </button>
+        )}
+
         <button
           type="button"
           title="Refresh"
@@ -644,6 +980,31 @@ export function LocalExplorer({
           </div>
           {accessGranted && currentUri && (
             <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="Search this folder…"
+                  aria-label="Search local files"
+                  className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
+                />
+                {searchLoading ? (
+                  <Loader2 className="absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-indigo-500" />
+                ) : (
+                  searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => setSearchQuery("")}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -676,14 +1037,11 @@ export function LocalExplorer({
         {accessGranted && currentUri && selectedEntries.length > 0 && (
           <div className="mx-4 mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 sm:mx-6">
             <p className="min-w-0 flex-1 text-sm font-medium text-indigo-900">
-              {selectedEntries.length} {selectedEntries.length === 1 ? "file" : "files"} selected
+              {selectedEntries.length}{" "}
+              {selectedEntries.length === 1 ? "item" : "items"} selected
             </p>
-            <button
-              type="button"
-              onClick={toggleSelectAll}
-              className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-100"
-            >
-              {allFilesSelected ? "Clear" : "Select all"}
+            <button type="button" onClick={toggleSelectAll} className={compactBtn}>
+              {allSelected ? "Clear" : "Select all"}
             </button>
             <button
               type="button"
@@ -692,17 +1050,55 @@ export function LocalExplorer({
             >
               <CloudUpload className="h-4 w-4" /> Upload to Cloud
             </button>
+            <button
+              type="button"
+              onClick={() => setCopyMove({ mode: "copy", entries: selectedEntries })}
+              className={compactBtn}
+            >
+              <Copy className="h-3.5 w-3.5" /> Copy
+            </button>
+            <button
+              type="button"
+              onClick={() => setCopyMove({ mode: "move", entries: selectedEntries })}
+              className={compactBtn}
+            >
+              <FolderInput className="h-3.5 w-3.5" /> Move
+            </button>
+            {selectedFiles.length > 0 && (
+              <button type="button" onClick={() => void shareSelected()} className={compactBtn}>
+                <Share2 className="h-3.5 w-3.5" /> Share
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setZipEntries(selectedEntries);
+                setZipInitialName(`${selectedEntries[0]?.name ?? "archive"}.zip`);
+                setZipError(null);
+                setZipPromptOpen(true);
+              }}
+              className={compactBtn}
+            >
+              <FileArchive className="h-3.5 w-3.5" /> ZIP
+            </button>
+            <button
+              type="button"
+              onClick={() => void deleteSelected()}
+              className={`${compactBtn} text-rose-600 hover:bg-rose-50`}
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Delete
+            </button>
           </div>
         )}
 
-        {accessGranted && currentUri && files.length > 0 && selectedEntries.length === 0 && (
+        {accessGranted && currentUri && displayEntries.length > 0 && selectedEntries.length === 0 && (
           <div className="mx-4 mb-3 flex justify-end sm:mx-6">
             <button
               type="button"
               onClick={toggleSelectAll}
               className="text-xs font-medium text-indigo-600 transition hover:text-indigo-500"
             >
-              Select all files
+              Select all
             </button>
           </div>
         )}
@@ -769,15 +1165,51 @@ export function LocalExplorer({
         onSubmit={renameEntry}
       />
 
+      <PromptModal
+        open={zipPromptOpen}
+        title={`Create ZIP (${zipEntries.length} ${zipEntries.length === 1 ? "item" : "items"})`}
+        label="ZIP file name"
+        initialValue={zipInitialName}
+        confirmLabel="Create ZIP"
+        busy={zipBusy}
+        error={zipError}
+        onClose={() => setZipPromptOpen(false)}
+        onSubmit={createZip}
+      />
+
       <FolderPicker
         open={uploadPickerOpen}
-        title={`Upload ${selectedEntries.length} ${selectedEntries.length === 1 ? "file" : "files"} to Cloud`}
+        title={`Upload ${selectedEntries.length} ${selectedEntries.length === 1 ? "item" : "items"} to Cloud`}
         onClose={() => setUploadPickerOpen(false)}
         onSelect={async (parentId) => {
           const toUpload = selectedEntries;
-          onUploadToCloud(toUpload, parentId);
+          await onUploadToCloud(toUpload, parentId);
           setUploadPickerOpen(false);
           setSelected(new Set());
+        }}
+      />
+
+      <LocalFolderPicker
+        open={!!copyMove}
+        title={
+          copyMove?.mode === "move"
+            ? `Move ${copyMove.entries.length} ${copyMove.entries.length === 1 ? "item" : "items"} to…`
+            : `Copy ${copyMove?.entries.length ?? 0} ${copyMove?.entries.length === 1 ? "item" : "items"} to…`
+        }
+        confirmLabel={copyMove?.mode === "move" ? "Move here" : "Copy here"}
+        onClose={() => setCopyMove(null)}
+        onSelect={async (parentUri) => {
+          const action = copyMove;
+          if (!action) return;
+          for (const entry of action.entries) {
+            if (action.mode === "move") {
+              await localFiles.moveEntry(entry.uri, parentUri);
+            } else {
+              await localFiles.copyEntry(entry.uri, parentUri);
+            }
+          }
+          setSelected(new Set());
+          await reloadAfterMutation();
         }}
       />
     </>

@@ -18,11 +18,13 @@ export function LocalFolderPicker({
   title,
   onClose,
   onSelect,
+  confirmLabel = "Save here",
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   onSelect: (parentUri: string, label: string) => Promise<void>;
+  confirmLabel?: string;
 }) {
   const [roots, setRoots] = useState<LocalRoot[]>([]);
   const [crumbs, setCrumbs] = useState<LocalCrumb[]>([]);
@@ -257,7 +259,7 @@ export function LocalFolderPicker({
           className={btnPrimary}
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-          Save here
+          {confirmLabel}
         </button>
       </div>
     </Modal>

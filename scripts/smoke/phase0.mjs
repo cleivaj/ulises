@@ -150,6 +150,41 @@ assert(r.status === 200, "permanent delete Docs subtree");
 r = await api("GET", "/files/trash");
 assert(r.status === 200 && r.json.payload.length === 0, "trash empty after permanent delete");
 
+// 12b. copy file + copy folder recursively
+r = await api("POST", `/files/${fileId}/copy`, { parentId: null });
+assert(
+  r.status === 201 && r.json.payload.name === "renamed (2).txt" && r.json.payload.parentId === null,
+  "copy file auto-suffixes name",
+);
+const copiedFileId = r.json.payload.id;
+r = await api("GET", `/files/${copiedFileId}/download`);
+const dlCopy = await fetch(r.json.payload.url);
+assert(dlCopy.ok && (await dlCopy.text()) === content2.toString(), "copied file serves latest content");
+r = await api("GET", `/files/${copiedFileId}/versions`);
+assert(r.status === 200 && r.json.payload.length === 2, "copied file preserves versions");
+
+r = await api("POST", "/files/folders", { name: "Project" });
+const projectId = r.json.payload.id;
+r = await api("POST", "/files/folders", { name: "Nested", parentId: projectId });
+const nestedId = r.json.payload.id;
+r = await api("POST", "/files/folders", { name: "Deep", parentId: nestedId });
+const deepId = r.json.payload.id;
+r = await api("POST", `/files/${copiedFileId}/copy`, { parentId: deepId });
+assert(r.status === 201 && r.json.payload.parentId === deepId, "copy file into nested folder");
+r = await api("POST", `/files/${projectId}/copy`, { parentId: null });
+assert(r.status === 201 && r.json.payload.name === "Project (2)", "copy folder to root");
+const projectCopyId = r.json.payload.id;
+r = await api("GET", `/files?parentId=${projectCopyId}`);
+const copiedNested = r.json.payload.items.find((i) => i.name === "Nested" && i.kind === "FOLDER");
+assert(!!copiedNested, "copied folder contains Nested");
+r = await api("GET", `/files?parentId=${copiedNested.id}`);
+const copiedDeep = r.json.payload.items.find((i) => i.name === "Deep" && i.kind === "FOLDER");
+assert(!!copiedDeep, "copied folder contains Deep");
+r = await api("GET", `/files?parentId=${copiedDeep.id}`);
+assert(r.json.payload.items.some((i) => i.name === "renamed (2).txt" && i.kind === "FILE"), "copied folder contains file");
+r = await api("POST", `/files/${projectId}/copy`, { parentId: nestedId });
+assert(r.status === 400 && r.json.errorCode === "INVALID_MOVE", "cannot copy folder into its descendant");
+
 // 13. refresh rotation + logout
 r = await api("POST", "/auth/refresh", { refreshToken }, { auth: false, workspace: false });
 assert(r.status === 200 && r.json.payload.token, "refresh returns new token");

@@ -7,6 +7,7 @@ import { SearchFilesUseCase } from "../../application/useCases/SearchFiles.useCa
 import { GetStorageUsageUseCase } from "../../application/useCases/GetStorageUsage.useCase";
 import { CreateFolderUseCase } from "../../application/useCases/CreateFolder.useCase";
 import { UpdateEntryUseCase } from "../../application/useCases/UpdateEntry.useCase";
+import { CopyEntryUseCase } from "../../application/useCases/CopyEntry.useCase";
 import { TrashEntryUseCase } from "../../application/useCases/TrashEntry.useCase";
 import { RestoreEntryUseCase } from "../../application/useCases/RestoreEntry.useCase";
 import { DeleteEntryPermanentlyUseCase } from "../../application/useCases/DeleteEntryPermanently.useCase";
@@ -47,6 +48,9 @@ export class FilesystemController {
 
     @inject(TOKENS.UpdateEntryUseCase)
     private readonly updateEntryUseCase: UpdateEntryUseCase,
+
+    @inject(TOKENS.CopyEntryUseCase)
+    private readonly copyEntryUseCase: CopyEntryUseCase,
 
     @inject(TOKENS.TrashEntryUseCase)
     private readonly trashEntryUseCase: TrashEntryUseCase,
@@ -180,6 +184,18 @@ export class FilesystemController {
         parentId: req.body.parentId,
       });
       res.status(200).json({ message: "Item updated", payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly copy: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const payload = await this.copyEntryUseCase.execute({
+        id: req.params.id as string,
+        parentId: req.body.parentId ?? null,
+      });
+      res.status(201).json({ message: "Item copied", payload });
     } catch (error) {
       next(error);
     }

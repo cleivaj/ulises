@@ -271,6 +271,7 @@ Responses use the envelope `{ message, payload }` on success and
 | `GET` | `/files/usage` | Bearer + workspace | Used bytes, quota and file count (includes trash) |
 | `POST` | `/files/folders` | Bearer + workspace | Creates a folder |
 | `PATCH` | `/files/:id` | Bearer + workspace | Rename and/or move (validates cycles/collisions) |
+| `POST` | `/files/:id/copy` | Bearer + workspace | Copies a file/folder subtree to `parentId` (auto-suffixes name on conflict; reuses blobs and versions) |
 | `DELETE` | `/files/:id` | Bearer + workspace | Moves item + active subtree to trash |
 | `POST` | `/files/:id/restore` | Bearer + workspace | Restores same-timestamp subtree; orphaned roots go to workspace root |
 | `DELETE` | `/files/:id/permanent` | Bearer + workspace | Permanently deletes a trashed subtree and unreferenced blobs |
@@ -372,12 +373,15 @@ device build it must point to an API reachable from the phone (LAN IP or HTTPS d
 `localhost`, and the storage bucket CORS must allow the Capacitor origins
 (`capacitor://localhost`, `https://localhost`).
 
-**Hybrid Local files (Android):** the sidebar has **Local files** next to **My
-files** (Cloud). On Android it uses **All files access** (`MANAGE_EXTERNAL_STORAGE`)
+**Hybrid Local files (Android, v0.3):** the sidebar has **Local files** next to
+**My files** (Cloud). On Android it uses **All files access** (`MANAGE_EXTERNAL_STORAGE`)
 to show **Internal storage** + SD cards automatically (no per-folder SAF picker),
-manage local files, select files and **Upload to Cloud** (streaming single or
-multipart upload), and use **Save to device** on cloud files to download them
-into a device folder. Intent filters let Ulises handle `ACTION_VIEW` for folders
+manage local files (copy/move, rename/delete, ZIP create/extract, share sheet,
+recursive search, favorites/recents, open with other apps), select files/folders
+and **Upload to Cloud** (recursive folder upload, streaming single/multipart),
+and use **Save to device** / **Save folder to device** to download cloud
+files/folders into device storage. Cloud also has server-side **Copy** (`POST
+/files/:id/copy`). Intent filters let Ulises handle `ACTION_VIEW` for folders
 and all files (`*/*`) from other apps; tapping a local file opens it in another app
 via FileProvider + “Open with”, while the checkbox selects it for upload. Android has no public API to force a third-party app
 as the universal default file manager or replace the system picker (DocumentsUI);

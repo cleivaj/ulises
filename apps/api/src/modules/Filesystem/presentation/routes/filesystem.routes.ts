@@ -10,6 +10,7 @@ import {
 } from "../../../../shared/middleware/zod-validation.middleware";
 import {
   CompleteUploadSchema,
+  CopyEntrySchema,
   CreateFolderSchema,
   CreateShareLinkSchema,
   IdParamSchema,
@@ -99,6 +100,12 @@ router.delete(
   controller.revokeShare,
 );
 
+router.post(
+  "/:id/copy",
+  validateParams(IdParamSchema),
+  validateBody(CopyEntrySchema),
+  controller.copy,
+);
 router.patch(
   "/:id",
   validateParams(IdParamSchema),

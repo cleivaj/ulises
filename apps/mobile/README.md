@@ -1,12 +1,14 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.2.1 Híbrida (Cloud +
-Local)** — login, explorador Cloud, previews, versões, partilhas, lixeira,
-gestor de ficheiros locais com **All files access** (armazenamento interno + SD
-card, sem escolher pastas via SAF), transferências Local ↔ Cloud, intent filters
-para abrir pastas/ficheiros com o Ulises, safe areas Android e verificação
-automática de atualizações (APK sideload, sem Play Store).
+a **mesma** do site, sem duplicação. Estado atual: **v0.3.0 Híbrida (gestor de
+ficheiros completo)** — login, explorador Cloud, previews, versões, partilhas,
+lixeira, gestor de ficheiros locais com **All files access** (armazenamento
+interno + SD card), transferências Local ↔ Cloud (ficheiros e pastas
+recursivas), copiar/mover/criar/extrair ZIP, share sheet, pesquisa local,
+favoritos/recentes, intent filters `*/*` para abrir ficheiros/pastas com o
+Ulises, safe areas Android e atualizações automáticas (APK sideload, sem Play
+Store).
 
 ## Build no GitHub Actions (recomendado — sem Android Studio)
 
@@ -157,7 +159,28 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
   Ulises em “Abrir com” (ou nas Definições do OEM que tenham “App de ficheiros
   predefinida”).
 
+## Marco v0.3 — Gestor de ficheiros completo
+
+- **Upload recursivo Local → Cloud:** seleciona ficheiros e/ou pastas; a árvore
+  local é percorrida, as pastas são criadas/reutilizadas na Cloud (preservando a
+  estrutura) e os ficheiros entram no pipeline de upload em streaming existente
+  (single/multipart, painel de transferências).
+- **Download recursivo Cloud → Local:** ação **Save folder to device** em pastas
+  Cloud; cria a árvore local e descarrega cada ficheiro em streaming para a pasta
+  escolhida (nomes únicos em conflito).
+- **Operações locais:** copiar/mover (entre pastas/volumes, com fallback
+  copy+delete), criar pasta, renomear, apagar, abrir noutra app (**Open with**),
+  **Share** (ACTION_SEND/SEND_MULTIPLE) e **ZIP** (criar ZIP de seleção e
+  extrair ZIP com proteção contra zip-slip).
+- **Pesquisa local recursiva** na pasta atual (debounce, até 200 resultados).
+- **Favoritos e recentes** de pastas (localStorage).
+- **Cloud:** copiar ficheiro/pasta server-side (`POST /files/:id/copy`, partilha
+  os blobs sem duplicar storage nem versões; nome auto-sufixado em conflito) e
+  mover já existente.
+- **Intent filters** `*/*` + pastas para o Android oferecer o Ulises em “Abrir
+  com”; abrir uma pasta/ficheiro externo mostra-o no explorador Local.
+
 ## Próximos passos (planeado)
 
-- Upload recursivo de pastas locais inteiras e ZIP de pastas Cloud → Local.
-- Cache offline/pin, backup automático de pastas e uploads em background.
+- Cache offline/pin, backup automático de pastas e uploads/downloads em background.
+- Copiar/mover pastas Cloud com progresso dedicado; extração de ZIPs grandes em background.

@@ -117,6 +117,19 @@ Phase 1 is complete. Shipped across milestones:
 - **General workspace audit feed / observability / deployment artifacts** (Dockerfiles,
   metrics, request IDs) — Phase 3, next up together with hosting.
 
+## Mobile v0.3 — complete file manager (done)
+
+- [x] Android APK via GitHub Actions (rolling `android-latest` + versioned releases)
+- [x] Stable release signing + automatic update check (`/mobile/latest`) without Play Store
+- [x] Safe-area/edge-to-edge SystemBars
+- [x] Hybrid Cloud + Local explorer with All files access (internal + SD)
+- [x] Local↔Cloud transfers (single/multipart streaming uploads, recursive folder
+      upload/download), copy/move local & server-side Cloud copy, ZIP create/extract,
+      native share sheet, open-with, recursive local search, favorites/recents
+- [x] Intent filters `*/*` + directories so Ulises can be selected as default file
+      manager where Android/OEM allows
+- [ ] Mobile offline cache/pin, background folder backup/uploads (next)
+
 ## Phase 2 — Sync & desktop
 
 - [ ] **Media transcoding & larger-folder UX**: adaptive video/audio variants (worker),

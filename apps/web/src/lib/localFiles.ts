@@ -47,6 +47,16 @@ interface NativeLocalFilesPlugin {
     uri: string;
   }): Promise<Partial<ResolvedExternalPath>>;
   openFile(options: { uri: string; mimeType?: string | null }): Promise<void>;
+  copyEntry(options: { uri: string; destParentUri: string }): Promise<LocalEntry>;
+  moveEntry(options: { uri: string; destParentUri: string }): Promise<LocalEntry>;
+  shareFiles(options: { uris: string[] }): Promise<void>;
+  createZip(options: {
+    uris: string[];
+    parentUri: string;
+    name?: string;
+  }): Promise<LocalEntry>;
+  extractZip(options: { uri: string; parentUri: string }): Promise<LocalEntry>;
+  search(options: { rootUri: string; query: string }): Promise<{ entries: LocalEntry[] }>;
 }
 
 const NativeLocalFiles = registerPlugin<NativeLocalFilesPlugin>("LocalFiles");
@@ -121,6 +131,37 @@ export const localFiles = {
   async openFile(uri: string, mimeType?: string | null): Promise<void> {
     requireAvailable();
     await NativeLocalFiles.openFile({ uri, mimeType: mimeType ?? undefined });
+  },
+
+  async copyEntry(uri: string, destParentUri: string): Promise<LocalEntry> {
+    requireAvailable();
+    return normalizeEntry(await NativeLocalFiles.copyEntry({ uri, destParentUri }));
+  },
+
+  async moveEntry(uri: string, destParentUri: string): Promise<LocalEntry> {
+    requireAvailable();
+    return normalizeEntry(await NativeLocalFiles.moveEntry({ uri, destParentUri }));
+  },
+
+  async shareFiles(uris: string[]): Promise<void> {
+    requireAvailable();
+    await NativeLocalFiles.shareFiles({ uris });
+  },
+
+  async createZip(uris: string[], parentUri: string, name?: string): Promise<LocalEntry> {
+    requireAvailable();
+    return normalizeEntry(await NativeLocalFiles.createZip({ uris, parentUri, name }));
+  },
+
+  async extractZip(uri: string, parentUri: string): Promise<LocalEntry> {
+    requireAvailable();
+    return normalizeEntry(await NativeLocalFiles.extractZip({ uri, parentUri }));
+  },
+
+  async search(rootUri: string, query: string): Promise<LocalEntry[]> {
+    requireAvailable();
+    const result = await NativeLocalFiles.search({ rootUri, query });
+    return (result.entries ?? []).map(normalizeEntry);
   },
 
   async listRoots(): Promise<LocalRoot[]> {

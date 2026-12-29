@@ -54,6 +54,10 @@ export const UpdateEntrySchema = z.object({
   parentId: Uuid.nullish(),
 });
 
+export const CopyEntrySchema = z.object({
+  parentId: Uuid.nullish(),
+});
+
 export const PresignUploadSchema = z.object({
   name: z.string().min(1).max(MAX_NAME_LENGTH),
   mimeType: z.string().min(1).max(255),

@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Cloud,
   CloudUpload,
+  Copy,
   Download,
   Eye,
   FolderInput,
@@ -152,6 +153,27 @@ function sourceFromLocalEntry(entry: LocalEntry): UploadSource {
   };
 }
 
+async function ensureCloudFolder(parentId: string | null, name: string): Promise<string> {
+  try {
+    const created = await apiFetch<FileEntryDTO>("/files/folders", {
+      method: "POST",
+      body: { name, parentId },
+    });
+    return created.id;
+  } catch (err) {
+    if (err instanceof ApiError && err.errorCode === "NAME_ALREADY_EXISTS") {
+      const listing = await apiFetch<FolderListingDTO>(
+        `/files${parentId ? `?parentId=${encodeURIComponent(parentId)}` : ""}`,
+      );
+      const existing = listing.items.find(
+        (item) => item.kind === "FOLDER" && item.name === name,
+      );
+      if (existing) return existing.id;
+    }
+    throw err;
+  }
+}
+
 interface ActiveUploadSession {
   uploadId: string;
   mode: UploadMode;
@@ -219,6 +241,7 @@ export function Explorer() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [saveTarget, setSaveTarget] = useState<FileEntryDTO | null>(null);
+  const [copyTarget, setCopyTarget] = useState<FileEntryDTO | null>(null);
   const [localAvailable, setLocalAvailable] = useState(false);
   const [pendingExternalUri, setPendingExternalUri] = useState<string | null>(null);
 
@@ -949,14 +972,32 @@ export function Explorer() {
     }
   };
 
-  const uploadLocalEntries = (entries: LocalEntry[], parentId: string | null) => {
-    const files = entries.filter((entry) => !entry.isDirectory && entry.size > 0);
-    if (files.length === 0) return;
-    const pending = files.map((entry) => ({
-      taskId: localId(),
-      source: sourceFromLocalEntry(entry),
-    }));
+  const uploadLocalEntries = async (
+    entries: LocalEntry[],
+    parentId: string | null,
+  ): Promise<void> => {
+    const planned: { source: UploadSource; parentId: string | null }[] = [];
+
+    const walk = async (localEntries: LocalEntry[], cloudParentId: string | null) => {
+      for (const entry of localEntries) {
+        if (entry.isDirectory) {
+          const folderId = await ensureCloudFolder(cloudParentId, entry.name);
+          const children = await localFiles.list(entry.uri);
+          await walk(children, folderId);
+        } else if (entry.size > 0) {
+          planned.push({
+            source: sourceFromLocalEntry(entry),
+            parentId: cloudParentId,
+          });
+        }
+      }
+    };
+
+    await walk(entries, parentId);
+    if (planned.length === 0) return;
+
     setNotice(null);
+    const pending = planned.map((item) => ({ taskId: localId(), ...item }));
     setUploads((prev) => [
       ...prev,
       ...pending.map(({ taskId, source }) => ({
@@ -967,11 +1008,47 @@ export function Explorer() {
       })),
     ]);
     void (async () => {
-      for (const { taskId, source } of pending) {
+      for (const { taskId, source, parentId: destination } of pending) {
         if (uploadControlsRef.current.get(taskId)?.cancelled) continue;
-        await runUploadTask(taskId, source, { parentId });
+        await runUploadTask(taskId, source, { parentId: destination });
       }
     })();
+  };
+
+  const ensureLocalFolder = async (parentUri: string, desiredName: string) => {
+    for (let i = 0; i < 100; i++) {
+      const candidate = i === 0 ? desiredName : `${desiredName} (${i + 1})`;
+      try {
+        return await localFiles.createFolder(parentUri, candidate);
+      } catch (err) {
+        if (getErrorMessage(err).toLowerCase().includes("already exists")) continue;
+        throw err;
+      }
+    }
+    throw new Error("Could not create local folder");
+  };
+
+  const downloadCloudFolderToLocal = async (
+    folder: FileEntryDTO,
+    parentUri: string,
+  ): Promise<void> => {
+    const localFolder = await ensureLocalFolder(parentUri, folder.name);
+    const listing = await apiFetch<FolderListingDTO>(
+      `/files?parentId=${encodeURIComponent(folder.id)}`,
+    );
+    for (const item of listing.items) {
+      if (item.kind === "FOLDER") {
+        await downloadCloudFolderToLocal(item, localFolder.uri);
+      } else {
+        const data = await apiFetch<DownloadUrlDTO>(`/files/${item.id}/download`);
+        await localFiles.downloadToFolder({
+          url: data.url,
+          parentUri: localFolder.uri,
+          name: item.name,
+          mimeType: item.mimeType,
+        });
+      }
+    }
   };
 
   const saveCloudEntryToLocal = async (
@@ -979,6 +1056,17 @@ export function Explorer() {
     parentUri: string,
     label: string,
   ) => {
+    if (target.kind === "FOLDER") {
+      setNotice(`Saving folder “${target.name}” to device…`);
+      try {
+        await downloadCloudFolderToLocal(target, parentUri);
+        setNotice(`Saved folder “${target.name}” to ${label}`);
+      } catch (err) {
+        setNotice(null);
+        throw err;
+      }
+      return;
+    }
     const data = await apiFetch<DownloadUrlDTO>(`/files/${target.id}/download`);
     await localFiles.downloadToFolder({
       url: data.url,
@@ -1152,6 +1240,15 @@ export function Explorer() {
           () => void downloadZip(item),
         ),
       );
+      if (localAvailable) {
+        buttons.push(
+          actionButton(
+            "Save folder to device",
+            <HardDriveDownload className="h-4 w-4" />,
+            () => setSaveTarget(item),
+          ),
+        );
+      }
     } else {
       buttons.push(
         actionButton("Preview", <Eye className="h-4 w-4" />, () => setPreviewTarget(item)),
@@ -1178,6 +1275,7 @@ export function Explorer() {
     }
 
     buttons.push(
+      actionButton("Copy", <Copy className="h-4 w-4" />, () => setCopyTarget(item)),
       actionButton("Move", <FolderInput className="h-4 w-4" />, () => setMoveTarget(item)),
       actionButton("Rename", <Pencil className="h-4 w-4" />, () => {
         setRenameError(null);
@@ -2007,6 +2105,23 @@ export function Explorer() {
       />
 
       <ShareModal item={shareTarget} onClose={() => setShareTarget(null)} />
+
+      <FolderPicker
+        open={!!copyTarget}
+        title={`Copy “${copyTarget?.name ?? ""}”`}
+        excludeId={copyTarget?.kind === "FOLDER" ? copyTarget.id : undefined}
+        onClose={() => setCopyTarget(null)}
+        onSelect={async (parentId) => {
+          const target = copyTarget;
+          if (!target) return;
+          await apiFetch<FileEntryDTO>(`/files/${target.id}/copy`, {
+            method: "POST",
+            body: { parentId },
+          });
+          setCopyTarget(null);
+          await refreshAfterMutation();
+        }}
+      />
 
       <LocalFolderPicker
         open={!!saveTarget}

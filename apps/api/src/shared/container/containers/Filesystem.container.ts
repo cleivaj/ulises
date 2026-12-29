@@ -16,6 +16,7 @@ import { SearchFilesUseCase } from "../../../modules/Filesystem/application/useC
 import { GetStorageUsageUseCase } from "../../../modules/Filesystem/application/useCases/GetStorageUsage.useCase";
 import { CreateFolderUseCase } from "../../../modules/Filesystem/application/useCases/CreateFolder.useCase";
 import { UpdateEntryUseCase } from "../../../modules/Filesystem/application/useCases/UpdateEntry.useCase";
+import { CopyEntryUseCase } from "../../../modules/Filesystem/application/useCases/CopyEntry.useCase";
 import { TrashEntryUseCase } from "../../../modules/Filesystem/application/useCases/TrashEntry.useCase";
 import { RestoreEntryUseCase } from "../../../modules/Filesystem/application/useCases/RestoreEntry.useCase";
 import { DeleteEntryPermanentlyUseCase } from "../../../modules/Filesystem/application/useCases/DeleteEntryPermanently.useCase";
@@ -81,6 +82,7 @@ export function setupFilesystemContainer(): void {
   );
   container.register(FILESYSTEM_TOKENS.CreateFolderUseCase, CreateFolderUseCase);
   container.register(FILESYSTEM_TOKENS.UpdateEntryUseCase, UpdateEntryUseCase);
+  container.register(FILESYSTEM_TOKENS.CopyEntryUseCase, CopyEntryUseCase);
   container.register(FILESYSTEM_TOKENS.TrashEntryUseCase, TrashEntryUseCase);
   container.register(FILESYSTEM_TOKENS.RestoreEntryUseCase, RestoreEntryUseCase);
   container.register(

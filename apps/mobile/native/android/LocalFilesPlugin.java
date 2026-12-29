@@ -33,11 +33,18 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /**
  * Gestor de ficheiros locais com acesso total ("All files access").
@@ -596,6 +603,444 @@ public class LocalFilesPlugin extends Plugin {
                     } catch (Exception ignored) {}
                 }
                 call.reject("Could not save file to device: " + e.getMessage());
+            }
+        });
+    }
+
+    private static boolean isSameOrInside(File dir, File candidate) {
+        try {
+            String dirPath = dir.getCanonicalPath();
+            String candidatePath = candidate.getCanonicalPath();
+            return (
+                candidatePath.equals(dirPath) ||
+                candidatePath.startsWith(dirPath + File.separator)
+            );
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean copyRecursive(File source, File destination) throws IOException {
+        if (source.isDirectory()) {
+            if (!destination.exists() && !destination.mkdirs()) return false;
+            if (!destination.isDirectory()) return false;
+            File[] children = source.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    if (!copyRecursive(child, new File(destination, child.getName()))) {
+                        return false;
+                    }
+                }
+            }
+            destination.setLastModified(source.lastModified());
+            return true;
+        }
+        File parent = destination.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) return false;
+        try (
+            InputStream in = new FileInputStream(source);
+            OutputStream out = new FileOutputStream(destination)
+        ) {
+            byte[] buffer = new byte[BUFFER_SIZE];
+            int read;
+            while ((read = in.read(buffer)) >= 0) out.write(buffer, 0, read);
+        }
+        destination.setLastModified(source.lastModified());
+        return true;
+    }
+
+    @PluginMethod
+    public void copyEntry(PluginCall call) {
+        String uriString = call.getString("uri");
+        String destParentUri = call.getString("destParentUri");
+        if (uriString == null || destParentUri == null) {
+            call.reject("uri and destParentUri are required");
+            return;
+        }
+        runAsync(() -> {
+            File target = null;
+            try {
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File source = fileFromUri(uriString);
+                if (source == null || !source.exists()) {
+                    call.reject("Item is no longer available");
+                    return;
+                }
+                File parent = fileFromUri(destParentUri);
+                if (parent == null || !parent.exists() || !parent.isDirectory()) {
+                    call.reject("Destination folder is not available");
+                    return;
+                }
+                if (source.isDirectory() && isSameOrInside(source, parent)) {
+                    call.reject("Cannot copy a folder into itself or a subfolder");
+                    return;
+                }
+                target = uniqueFile(parent, safeFileName(source));
+                if (!copyRecursive(source, target)) {
+                    if (target.exists()) deleteRecursive(target);
+                    call.reject("Could not copy this item");
+                    return;
+                }
+                call.resolve(fileToJS(target));
+            } catch (Exception e) {
+                if (target != null && target.exists()) {
+                    try {
+                        deleteRecursive(target);
+                    } catch (Exception ignored) {}
+                }
+                call.reject("Could not copy: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void moveEntry(PluginCall call) {
+        String uriString = call.getString("uri");
+        String destParentUri = call.getString("destParentUri");
+        if (uriString == null || destParentUri == null) {
+            call.reject("uri and destParentUri are required");
+            return;
+        }
+        runAsync(() -> {
+            try {
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File source = fileFromUri(uriString);
+                if (source == null || !source.exists()) {
+                    call.reject("Item is no longer available");
+                    return;
+                }
+                File parent = fileFromUri(destParentUri);
+                if (parent == null || !parent.exists() || !parent.isDirectory()) {
+                    call.reject("Destination folder is not available");
+                    return;
+                }
+                if (source.isDirectory() && isSameOrInside(source, parent)) {
+                    call.reject("Cannot move a folder into itself or a subfolder");
+                    return;
+                }
+                File sourceParent = source.getParentFile();
+                if (sourceParent != null && isSameOrInside(sourceParent, parent) && isSameOrInside(parent, sourceParent)) {
+                    call.resolve(fileToJS(source));
+                    return;
+                }
+                File target = uniqueFile(parent, safeFileName(source));
+                if (source.renameTo(target)) {
+                    call.resolve(fileToJS(target));
+                    return;
+                }
+                // Volumes diferentes: copiar e apagar a origem.
+                if (!copyRecursive(source, target)) {
+                    if (target.exists()) deleteRecursive(target);
+                    call.reject("Could not move this item");
+                    return;
+                }
+                if (!deleteRecursive(source)) {
+                    call.reject("Copied to destination but could not remove the original");
+                    return;
+                }
+                call.resolve(fileToJS(target));
+            } catch (Exception e) {
+                call.reject("Could not move: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void shareFiles(PluginCall call) {
+        JSArray uris = call.getArray("uris");
+        if (uris == null || uris.length() == 0) {
+            call.reject("uris are required");
+            return;
+        }
+        runAsync(() -> {
+            try {
+                ArrayList<Uri> contentUris = new ArrayList<>();
+                Set<String> mimeTypes = new HashSet<>();
+                for (int i = 0; i < uris.length(); i++) {
+                    File file = fileFromUri(uris.getString(i));
+                    if (file == null || !file.isFile()) continue;
+                    contentUris.add(
+                        FileProvider.getUriForFile(
+                            getContext(),
+                            getContext().getPackageName() + ".fileprovider",
+                            file
+                        )
+                    );
+                    mimeTypes.add(mimeTypeFor(file));
+                }
+                if (contentUris.isEmpty()) {
+                    call.reject("Select at least one file to share");
+                    return;
+                }
+                boolean multiple = contentUris.size() > 1;
+                Intent intent = new Intent(
+                    multiple ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND
+                );
+                String type = mimeTypes.size() == 1
+                    ? mimeTypes.iterator().next()
+                    : "*/*";
+                intent.setType(type);
+                if (multiple) {
+                    intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, contentUris);
+                } else {
+                    intent.putExtra(Intent.EXTRA_STREAM, contentUris.get(0));
+                }
+                ClipData clip = ClipData.newUri(
+                    getContext().getContentResolver(),
+                    "Ulises files",
+                    contentUris.get(0)
+                );
+                for (int i = 1; i < contentUris.size(); i++) {
+                    clip.addItem(new ClipData.Item(contentUris.get(i)));
+                }
+                intent.setClipData(clip);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                Intent chooser = Intent.createChooser(intent, "Share with");
+                ComponentName[] excluded = new ComponentName[] {
+                    new ComponentName(getContext(), MainActivity.class),
+                };
+                chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, excluded);
+                chooser.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+                getBridge()
+                    .executeOnMainThread(() -> {
+                        try {
+                            getActivity().startActivity(chooser);
+                            call.resolve();
+                        } catch (Exception e) {
+                            call.reject("Could not open share sheet: " + e.getMessage());
+                        }
+                    });
+            } catch (Exception e) {
+                call.reject("Could not share: " + e.getMessage());
+            }
+        });
+    }
+
+    private static void addToZip(
+        File file,
+        String entryName,
+        ZipOutputStream zos,
+        Set<String> written
+    ) throws IOException {
+        if (file.isDirectory()) {
+            String dirName = entryName.endsWith("/") ? entryName : entryName + "/";
+            if (written.add(dirName)) {
+                zos.putNextEntry(new ZipEntry(dirName));
+                zos.closeEntry();
+            }
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    addToZip(child, entryName + "/" + child.getName(), zos, written);
+                }
+            }
+            return;
+        }
+        String name = entryName;
+        if (!written.add(name)) return;
+        zos.putNextEntry(new ZipEntry(name));
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buffer = new byte[BUFFER_SIZE];
+            int read;
+            while ((read = in.read(buffer)) >= 0) zos.write(buffer, 0, read);
+        }
+        zos.closeEntry();
+    }
+
+    @PluginMethod
+    public void createZip(PluginCall call) {
+        JSArray uris = call.getArray("uris");
+        String parentUri = call.getString("parentUri");
+        String requestedName = call.getString("name");
+        if (uris == null || uris.length() == 0 || parentUri == null) {
+            call.reject("uris and parentUri are required");
+            return;
+        }
+        String zipName = requestedName != null && !requestedName.trim().isEmpty()
+            ? requestedName.trim()
+            : "archive.zip";
+        if (!zipName.toLowerCase(Locale.ROOT).endsWith(".zip")) zipName += ".zip";
+        if (zipName.contains("/") || zipName.contains("\\")) {
+            call.reject("Invalid ZIP name");
+            return;
+        }
+        String finalZipName = zipName;
+        runAsync(() -> {
+            File zipFile = null;
+            try {
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File parent = fileFromUri(parentUri);
+                if (parent == null || !parent.exists() || !parent.isDirectory()) {
+                    call.reject("Destination folder is not available");
+                    return;
+                }
+                List<File> sources = new ArrayList<>();
+                for (int i = 0; i < uris.length(); i++) {
+                    File file = fileFromUri(uris.getString(i));
+                    if (file != null && file.exists()) sources.add(file);
+                }
+                if (sources.isEmpty()) {
+                    call.reject("No items selected");
+                    return;
+                }
+                zipFile = uniqueFile(parent, finalZipName);
+                try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(zipFile))) {
+                    Set<String> written = new HashSet<>();
+                    for (File source : sources) {
+                        addToZip(source, safeFileName(source), zos, written);
+                    }
+                }
+                call.resolve(fileToJS(zipFile));
+            } catch (Exception e) {
+                if (zipFile != null && zipFile.exists()) {
+                    try {
+                        zipFile.delete();
+                    } catch (Exception ignored) {}
+                }
+                call.reject("Could not create ZIP: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void extractZip(PluginCall call) {
+        String uriString = call.getString("uri");
+        String parentUri = call.getString("parentUri");
+        if (uriString == null || parentUri == null) {
+            call.reject("uri and parentUri are required");
+            return;
+        }
+        runAsync(() -> {
+            File destination = null;
+            try {
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File zipFile = fileFromUri(uriString);
+                if (zipFile == null || !zipFile.isFile()) {
+                    call.reject("ZIP file not found");
+                    return;
+                }
+                File parent = fileFromUri(parentUri);
+                if (parent == null || !parent.exists() || !parent.isDirectory()) {
+                    call.reject("Destination folder is not available");
+                    return;
+                }
+                String base = safeFileName(zipFile);
+                if (base.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+                    base = base.substring(0, base.length() - 4);
+                }
+                if (base.trim().isEmpty()) base = "archive";
+                destination = uniqueFile(parent, base);
+                if (!destination.mkdirs()) {
+                    call.reject("Could not create destination folder");
+                    return;
+                }
+                int entries = 0;
+                long totalBytes = 0;
+                try (ZipInputStream zis = new ZipInputStream(new FileInputStream(zipFile))) {
+                    ZipEntry entry;
+                    while ((entry = zis.getNextEntry()) != null) {
+                        entries++;
+                        if (entries > 10000) throw new IOException("ZIP has too many entries");
+                        String name = entry.getName().replace('\\', '/');
+                        File outFile = new File(destination, name);
+                        if (!isSameOrInside(destination, outFile)) {
+                            throw new IOException("Invalid ZIP entry: " + name);
+                        }
+                        if (entry.isDirectory()) {
+                            if (!outFile.exists() && !outFile.mkdirs()) {
+                                throw new IOException("Could not create folder " + name);
+                            }
+                        } else {
+                            File parentDir = outFile.getParentFile();
+                            if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs()) {
+                                throw new IOException("Could not create folder for " + name);
+                            }
+                            try (OutputStream out = new FileOutputStream(outFile)) {
+                                byte[] buffer = new byte[BUFFER_SIZE];
+                                int read;
+                                while ((read = zis.read(buffer)) >= 0) {
+                                    out.write(buffer, 0, read);
+                                    totalBytes += read;
+                                    if (totalBytes > 4L * 1024 * 1024 * 1024) {
+                                        throw new IOException("ZIP content is too large");
+                                    }
+                                }
+                            }
+                        }
+                        zis.closeEntry();
+                    }
+                }
+                call.resolve(fileToJS(destination));
+            } catch (Exception e) {
+                if (destination != null && destination.exists()) {
+                    try {
+                        deleteRecursive(destination);
+                    } catch (Exception ignored) {}
+                }
+                call.reject("Could not extract ZIP: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void search(PluginCall call) {
+        String rootUri = call.getString("rootUri");
+        String query = call.getString("query");
+        if (rootUri == null || query == null || query.trim().isEmpty()) {
+            call.reject("rootUri and query are required");
+            return;
+        }
+        String needle = query.trim().toLowerCase(Locale.ROOT);
+        runAsync(() -> {
+            try {
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File root = fileFromUri(rootUri);
+                if (root == null || !root.isDirectory()) {
+                    call.reject("Search folder is not available");
+                    return;
+                }
+                JSArray entries = new JSArray();
+                Deque<File> queue = new ArrayDeque<>();
+                queue.add(root);
+                int visitedDirs = 0;
+                int matches = 0;
+                while (!queue.isEmpty() && matches < 200 && visitedDirs < 3000) {
+                    File dir = queue.poll();
+                    visitedDirs++;
+                    File[] children = dir.listFiles();
+                    if (children == null) continue;
+                    for (File child : children) {
+                        if (safeFileName(child).toLowerCase(Locale.ROOT).contains(needle)) {
+                            entries.put(fileToJS(child));
+                            matches++;
+                            if (matches >= 200) break;
+                        }
+                        if (child.isDirectory()) queue.add(child);
+                    }
+                }
+                JSObject result = new JSObject();
+                result.put("entries", entries);
+                call.resolve(result);
+            } catch (Exception e) {
+                call.reject("Search failed: " + e.getMessage());
             }
         });
     }

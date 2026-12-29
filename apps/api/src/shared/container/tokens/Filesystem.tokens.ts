@@ -16,6 +16,7 @@ export const FILESYSTEM_TOKENS = {
   GetStorageUsageUseCase: Symbol.for("GetStorageUsageUseCase"),
   CreateFolderUseCase: Symbol.for("CreateFolderUseCase"),
   UpdateEntryUseCase: Symbol.for("UpdateEntryUseCase"),
+  CopyEntryUseCase: Symbol.for("CopyEntryUseCase"),
   TrashEntryUseCase: Symbol.for("TrashEntryUseCase"),
   RestoreEntryUseCase: Symbol.for("RestoreEntryUseCase"),
   DeleteEntryPermanentlyUseCase: Symbol.for("DeleteEntryPermanentlyUseCase"),

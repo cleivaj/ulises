@@ -159,6 +159,10 @@ export interface UpdateEntryInputDTO {
   parentId?: string | null;
 }
 
+export interface CopyEntryInputDTO {
+  parentId?: string | null;
+}
+
 export interface PresignUploadInputDTO {
   name: string;
   mimeType: string;
