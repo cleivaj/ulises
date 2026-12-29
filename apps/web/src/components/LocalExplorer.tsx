@@ -1035,59 +1035,65 @@ export function LocalExplorer({
         )}
 
         {accessGranted && currentUri && selectedEntries.length > 0 && (
-          <div className="mx-4 mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 sm:mx-6">
-            <p className="min-w-0 flex-1 text-sm font-medium text-indigo-900">
-              {selectedEntries.length}{" "}
-              {selectedEntries.length === 1 ? "item" : "items"} selected
-            </p>
-            <button type="button" onClick={toggleSelectAll} className={compactBtn}>
-              {allSelected ? "Clear" : "Select all"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setUploadPickerOpen(true)}
-              className={btnPrimary}
-            >
-              <CloudUpload className="h-4 w-4" /> Upload to Cloud
-            </button>
-            <button
-              type="button"
-              onClick={() => setCopyMove({ mode: "copy", entries: selectedEntries })}
-              className={compactBtn}
-            >
-              <Copy className="h-3.5 w-3.5" /> Copy
-            </button>
-            <button
-              type="button"
-              onClick={() => setCopyMove({ mode: "move", entries: selectedEntries })}
-              className={compactBtn}
-            >
-              <FolderInput className="h-3.5 w-3.5" /> Move
-            </button>
-            {selectedFiles.length > 0 && (
-              <button type="button" onClick={() => void shareSelected()} className={compactBtn}>
-                <Share2 className="h-3.5 w-3.5" /> Share
+          <div className="mx-4 mb-4 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 sm:mx-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-medium text-indigo-900">
+                {selectedEntries.length}{" "}
+                {selectedEntries.length === 1 ? "item" : "items"} selected
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={toggleSelectAll} className={compactBtn}>
+                  {allSelected ? "Clear" : "Select all"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUploadPickerOpen(true)}
+                  className={btnPrimary}
+                >
+                  <CloudUpload className="h-4 w-4" /> Upload to Cloud
+                </button>
+              </div>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCopyMove({ mode: "copy", entries: selectedEntries })}
+                className={compactBtn}
+              >
+                <Copy className="h-3.5 w-3.5" /> Copy
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setZipEntries(selectedEntries);
-                setZipInitialName(`${selectedEntries[0]?.name ?? "archive"}.zip`);
-                setZipError(null);
-                setZipPromptOpen(true);
-              }}
-              className={compactBtn}
-            >
-              <FileArchive className="h-3.5 w-3.5" /> ZIP
-            </button>
-            <button
-              type="button"
-              onClick={() => void deleteSelected()}
-              className={`${compactBtn} text-rose-600 hover:bg-rose-50`}
-            >
-              <Trash2 className="h-3.5 w-3.5" /> Delete
-            </button>
+              <button
+                type="button"
+                onClick={() => setCopyMove({ mode: "move", entries: selectedEntries })}
+                className={compactBtn}
+              >
+                <FolderInput className="h-3.5 w-3.5" /> Move
+              </button>
+              {selectedFiles.length > 0 && (
+                <button type="button" onClick={() => void shareSelected()} className={compactBtn}>
+                  <Share2 className="h-3.5 w-3.5" /> Share
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setZipEntries(selectedEntries);
+                  setZipInitialName(`${selectedEntries[0]?.name ?? "archive"}.zip`);
+                  setZipError(null);
+                  setZipPromptOpen(true);
+                }}
+                className={compactBtn}
+              >
+                <FileArchive className="h-3.5 w-3.5" /> ZIP
+              </button>
+              <button
+                type="button"
+                onClick={() => void deleteSelected()}
+                className={`${compactBtn} text-rose-600 hover:bg-rose-50`}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete
+              </button>
+            </div>
           </div>
         )}
 

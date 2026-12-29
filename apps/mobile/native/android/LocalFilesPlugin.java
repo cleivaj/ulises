@@ -422,19 +422,29 @@ public class LocalFilesPlugin extends Plugin {
      * Envia um intervalo [offset, offset+length) de um ficheiro local para o
      * URL pré-assinado do storage (PUT), em streaming. length < 0 = até EOF.
      */
+    private static long getLongArg(PluginCall call, String name, long defaultValue) {
+        JSObject data = call.getData();
+        Object value = data != null ? data.opt(name) : null;
+        if (value instanceof Number) return ((Number) value).longValue();
+        if (value instanceof String) {
+            try {
+                return Long.parseLong((String) value);
+            } catch (NumberFormatException ignored) {}
+        }
+        return defaultValue;
+    }
+
     @PluginMethod
     public void uploadToUrl(PluginCall call) {
         String uriString = call.getString("uri");
         String urlString = call.getString("url");
         JSObject headers = call.getObject("headers");
-        Long offsetArg = call.getLong("offset", 0L);
-        Long lengthArg = call.getLong("length", -1L);
         if (uriString == null || urlString == null) {
             call.reject("uri and url are required");
             return;
         }
-        long offset = offsetArg != null ? Math.max(0L, offsetArg) : 0L;
-        long length = lengthArg != null ? lengthArg : -1L;
+        long offset = Math.max(0L, getLongArg(call, "offset", 0L));
+        long length = getLongArg(call, "length", -1L);
 
         runAsync(() -> {
             HttpURLConnection conn = null;
@@ -459,8 +469,14 @@ public class LocalFilesPlugin extends Plugin {
                         if (value != null) conn.setRequestProperty(key, value);
                     }
                 }
-                if (length >= 0) conn.setFixedLengthStreamingMode(length);
-                else conn.setChunkedStreamingMode(BUFFER_SIZE);
+                if (length >= 0) {
+                    // R2/S3 recusa PUT sem Content-Length (HTTP 411). O modo
+                    // fixed-length do HttpURLConnection define-o; reforçamos o header.
+                    conn.setRequestProperty("Content-Length", Long.toString(length));
+                    conn.setFixedLengthStreamingMode(length);
+                } else {
+                    conn.setChunkedStreamingMode(BUFFER_SIZE);
+                }
 
                 try (InputStream in = new FileInputStream(local)) {
                     skipFully(in, offset);
