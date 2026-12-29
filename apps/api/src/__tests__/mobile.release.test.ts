@@ -9,34 +9,19 @@ describe("GET /api/v1/mobile/latest (metadados da APK Android)", () => {
     global.fetch = originalFetch;
   });
 
-  it("lê a release rolling android-latest + latest.json", async () => {
-    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+  it("lê latest.json diretamente da release android-latest (sem API GitHub)", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
-      if (url.includes("/releases/tags/android-latest")) {
+      if (
+        url ===
+        "https://github.com/cleivaj/ulises/releases/download/android-latest/latest.json"
+      ) {
         return new Response(
           JSON.stringify({
-            assets: [
-              {
-                name: "Ulises.apk",
-                browser_download_url: "https://example.com/Ulises.apk",
-              },
-              {
-                name: "latest.json",
-                browser_download_url: "https://example.com/latest.json",
-              },
-            ],
-            body: "Release notes",
-            published_at: "2026-12-29T10:00:00Z",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url === "https://example.com/latest.json") {
-        return new Response(
-          JSON.stringify({
-            version: "0.1.1",
-            build: 1001,
-            publishedAt: "2026-12-29T10:01:00Z",
+            version: "0.2.0",
+            build: 2000,
+            variant: "release",
+            publishedAt: "2026-12-29T11:43:43.814Z",
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -51,13 +36,14 @@ describe("GET /api/v1/mobile/latest (metadados da APK Android)", () => {
     expect(res.body).toEqual({
       message: null,
       payload: {
-        version: "0.1.1",
-        build: 1001,
-        apkUrl: "https://example.com/Ulises.apk",
-        notes: "Release notes",
-        publishedAt: "2026-12-29T10:01:00Z",
+        version: "0.2.0",
+        build: 2000,
+        apkUrl: "https://github.com/cleivaj/ulises/releases/download/android-latest/Ulises.apk",
+        notes: "APK Android v0.2.0 (build 2000)",
+        publishedAt: "2026-12-29T11:43:43.814Z",
       },
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: "follow" });
   });
 });

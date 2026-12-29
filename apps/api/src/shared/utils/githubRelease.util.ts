@@ -5,24 +5,13 @@ interface CacheEntry {
   expiresAt: number;
 }
 
-interface GitHubReleaseAsset {
-  name: string;
-  browser_download_url: string;
-}
-
-interface GitHubRelease {
-  assets?: GitHubReleaseAsset[];
-  body?: string | null;
-  published_at?: string | null;
-}
-
 const CACHE_TTL_MS = 10 * 60 * 1000;
 let cache: CacheEntry | null = null;
 
 /**
- * Lê a release rolling `android-latest` do GitHub (asset `Ulises.apk` +
- * `latest.json` com version/build) e devolve os metadados para a app nativa
- * verificar atualizações sem depender do Play Store.
+ * Lê os metadados da release rolling `android-latest` diretamente dos assets
+ * públicos do GitHub (`latest.json` + `Ulises.apk`), sem usar a REST API do
+ * GitHub — evita o limite de 60 pedidos/hora por IP (partilhado com o PC).
  */
 export async function getLatestAndroidRelease(): Promise<MobileLatestReleaseDTO> {
   const now = Date.now();
@@ -31,8 +20,8 @@ export async function getLatestAndroidRelease(): Promise<MobileLatestReleaseDTO>
   try {
     return await fetchLatestAndroidRelease(now);
   } catch (error) {
-    // Se o GitHub falhar (rate limit/indisponibilidade), devolve a última
-    // resposta conhecida em vez de rebentar a verificação de updates.
+    // Se o GitHub falhar, devolve a última resposta conhecida em vez de
+    // rebentar a verificação de updates.
     if (cache) return cache.data;
     throw error;
   }
@@ -41,54 +30,31 @@ export async function getLatestAndroidRelease(): Promise<MobileLatestReleaseDTO>
 async function fetchLatestAndroidRelease(now: number): Promise<MobileLatestReleaseDTO> {
   const repo = process.env.MOBILE_RELEASE_REPO || "cleivaj/ulises";
   const tag = process.env.MOBILE_RELEASE_TAG || "android-latest";
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
-    "User-Agent": "ulises-api",
-  };
-  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const base = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}`;
 
-  const releaseRes = await fetch(
-    `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
-    { headers },
-  );
-  if (!releaseRes.ok) {
-    throw new Error(`GitHub release lookup failed (${releaseRes.status})`);
+  const metaRes = await fetch(`${base}/latest.json`, {
+    headers: { Accept: "application/json", "User-Agent": "ulises-api" },
+    redirect: "follow",
+  });
+  if (!metaRes.ok) {
+    throw new Error(`Latest release metadata lookup failed (${metaRes.status})`);
   }
-  const release = (await releaseRes.json()) as GitHubRelease;
-  const assets = release.assets ?? [];
-  const apk = assets.find((asset) => asset.name === "Ulises.apk");
-  if (!apk) throw new Error("APK asset not found in the latest mobile release");
-
-  let version = "0.0.0";
-  let build = 0;
-  let publishedAt = release.published_at ?? null;
-  let notes = release.body ?? null;
-
-  const metaAsset = assets.find((asset) => asset.name === "latest.json");
-  if (metaAsset) {
-    const metaRes = await fetch(metaAsset.browser_download_url, {
-      headers: { "User-Agent": "ulises-api" },
-    });
-    if (metaRes.ok) {
-      const meta = (await metaRes.json()) as {
-        version?: string;
-        build?: number;
-        publishedAt?: string;
-        notes?: string | null;
-      };
-      if (meta.version) version = String(meta.version);
-      if (typeof meta.build === "number") build = meta.build;
-      if (meta.publishedAt) publishedAt = meta.publishedAt;
-      if (meta.notes) notes = String(meta.notes);
-    }
+  const meta = (await metaRes.json()) as {
+    version?: string;
+    build?: number;
+    publishedAt?: string | null;
+    notes?: string | null;
+  };
+  if (!meta.version || typeof meta.build !== "number") {
+    throw new Error("Invalid latest.json in the latest mobile release");
   }
 
   const data: MobileLatestReleaseDTO = {
-    version,
-    build,
-    apkUrl: apk.browser_download_url,
-    notes,
-    publishedAt,
+    version: String(meta.version),
+    build: meta.build,
+    apkUrl: `${base}/Ulises.apk`,
+    notes: meta.notes ? String(meta.notes) : `APK Android v${meta.version} (build ${meta.build})`,
+    publishedAt: meta.publishedAt ?? null,
   };
   cache = { data, expiresAt: now + CACHE_TTL_MS };
   return data;
