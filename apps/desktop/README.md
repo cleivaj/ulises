@@ -2,7 +2,7 @@
 
 App desktop nativa que embrulha **o mesmo export estático do web** (`apps/web/out`)
 com comandos Rust para integração nativa com o sistema de ficheiros — sem UI
-duplicada. Corre em Linux (AppImage/.deb), e o código Rust é multi-plataforma.
+duplicada. Corre em Linux via **AppImage** (o formato de distribuição oficial no desktop; usa o teu launcher/AppImageLauncher), e o código Rust é multi-plataforma.
 Estado: **v0.7.0**.
 
 ## O que faz
@@ -35,8 +35,8 @@ No Ubuntu (CI): `libwebkit2gtk-4.1-dev libsoup-3.0-dev libgtk-3-dev libayatana-a
 ```bash
 npm install
 npm run desktop:sync     # build web com NEXT_PUBLIC_API_URL do .env (FRONT_URL)
-npm run desktop:build    # build web + npx tauri build (AppImage + .deb)
-# só AppImage (sem dpkg-deb):
+npm run desktop:build    # build web + npx tauri build (AppImage)
+# ou passo a passo:
 bash scripts/desktop/sync.sh
 cd apps/desktop && npx tauri build --bundles appimage
 ```
@@ -52,7 +52,7 @@ Para testar a UI em dev: `npm run dev:web` (porta 3000) e noutro terminal
 `.github/workflows/desktop-build.yml` corre em `ubuntu-24.04`, instala deps do
 Tauri + poppler-utils, faz `scripts/desktop/sync.sh` + `npx tauri build`,
 publica o artifact `ulises-desktop-linux` e a release rolling `desktop-latest`
-(`Ulises-Linux.AppImage`, `.deb`, `latest.json`).
+(`Ulises-Linux.AppImage` fixo, `Ulises-<versão>-x86_64.AppImage` versionado e `latest.json`).
 
 ## CORS
 

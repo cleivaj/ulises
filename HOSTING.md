@@ -228,7 +228,7 @@ A app desktop usa o mesmo web export + comandos Rust (`apps/desktop/README.md`).
 No PC: `npm run desktop:build` gera AppImage em
 `apps/desktop/src-tauri/target/release/bundle/appimage/`. No CI,
 `.github/workflows/desktop-build.yml` publica `desktop-latest`
-(`Ulises-Linux.AppImage` + `.deb`). Requer `poppler` instalado no sistema para o
+(`Ulises-Linux.AppImage` + versão `Ulises-<versão>-x86_64.AppImage`). Requer `poppler` instalado no sistema para o
 viewer de PDF local/Cloud. As origens Tauri (`tauri://localhost`,
 `http://tauri.localhost`, `https://tauri.localhost`) têm de estar em
 `CORS_ORIGINS` e no CORS do R2.

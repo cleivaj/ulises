@@ -28,10 +28,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "appimage",
-      "deb"
-    ],
+    "targets": ["appimage"],
     "category": "Utility",
     "shortDescription": "Ulises personal cloud & file explorer",
     "longDescription": "Your personal cloud: files, folders, versions, shares and local file management — desktop client.",
