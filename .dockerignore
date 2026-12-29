@@ -1,0 +1,20 @@
+# Contexto de build da imagem da API (apps/api/Dockerfile)
+.git
+.gitignore
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/coverage
+apps/web/out
+apps/mobile/android
+apps/mobile/ios
+apps/api/src/generated
+scripts
+deploy
+
+# Nunca enviar segredos para o contexto de build
+.env
+**/.env
+**/.env.local
+**/.env.*.local

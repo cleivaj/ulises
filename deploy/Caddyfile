@@ -1,0 +1,39 @@
+# Caddy interno do Ulises em produção (atrás do Cloudflare Tunnel).
+# Ouve só em :8080 dentro do contentor; o host publica 127.0.0.1:8080.
+#   /api/*          -> API Olimpo (serviço `api` na rede Docker)
+#   /_next/static/* -> assets imutáveis com cache longo
+#   resto           -> export estático do Next (apps/web/out) com fallback SPA-like
+
+{
+	admin off
+	persist_config off
+}
+
+:8080 {
+	encode zstd gzip
+
+	handle /api/* {
+		header -Server
+		reverse_proxy api:3001
+	}
+
+	handle /_next/static/* {
+		root * /srv/web
+		header Cache-Control "public, max-age=31536000, immutable"
+		header -Server
+		file_server
+	}
+
+	handle {
+		root * /srv/web
+		try_files {path} {path}/index.html
+		file_server
+		header {
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "SAMEORIGIN"
+			Referrer-Policy "strict-origin-when-cross-origin"
+			Permissions-Policy "camera=(), microphone=(), geolocation=()"
+			-Server
+		}
+	}
+}

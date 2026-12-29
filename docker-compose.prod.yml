@@ -1,0 +1,140 @@
+name: ulises-prod
+
+# Produção — PC pessoal atrás de Cloudflare Tunnel.
+#
+#   Cloudflare Edge (HTTPS: ulises.<domínio>)
+#        │  Cloudflare Tunnel (cloudflared, host network)
+#        ▼
+#   Caddy 127.0.0.1:8080  ── /api/*  ──► api:3001 (Olimpo)
+#        └── resto ──► /srv/web (apps/web/out estático)
+#
+#   api/worker ──► postgres (volume próprio) + redis (interno)
+#   storage: Cloudflare R2 (credenciais em apps/api/.env: STORAGE_*)
+#
+# Uso:
+#   cp .env.prod.example .env    # preencher segredos/TUNNEL_TOKEN
+#   bash scripts/deploy/up.sh    # build web + imagem API + migrações + up
+#
+# As variáveis ${...} vêm do `.env` da raiz (gitignored). As credenciais R2
+# vêm de apps/api/.env via env_file (também gitignored).
+
+x-backend-env: &backend-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://ulises:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}@postgres:5432/ulises?schema=public
+  JWT_SECRET: ${PROD_JWT_SECRET:?defina PROD_JWT_SECRET no .env}
+  RATE_LIMIT_REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env}@redis:6379
+  FRONT_URL: ${FRONT_URL:?defina FRONT_URL no .env}
+  CORS_ORIGINS: ${CORS_ORIGINS:?defina CORS_ORIGINS no .env}
+  STORAGE_REGION: auto
+  STORAGE_FORCE_PATH_STYLE: "false"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ulises-prod-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ulises
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ulises
+    volumes:
+      - ulises_prod_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ulises -d ulises"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [ulises]
+
+  redis:
+    image: redis:7-alpine
+    container_name: ulises-prod-redis
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env}", "--save", "", "--appendonly", "no"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [ulises]
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: ulises-api:prod
+    container_name: ulises-prod-api
+    restart: unless-stopped
+    env_file:
+      - ./apps/api/.env
+    environment:
+      <<: *backend-env
+      PORT: "3001"
+      THUMBNAIL_WORKER_ENABLED: "false"
+      MAINTENANCE_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    networks: [ulises]
+
+  worker:
+    image: ulises-api:prod
+    container_name: ulises-prod-worker
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    env_file:
+      - ./apps/api/.env
+    environment:
+      <<: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [ulises]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: ulises-prod-caddy
+    restart: unless-stopped
+    ports:
+      # Só loopback do host: o cloudflared (host network) chega aqui; não fica exposto na LAN.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./apps/web/out:/srv/web:ro
+      - ulises_prod_caddy_data:/data
+      - ulises_prod_caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [ulises]
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: ulises-prod-cloudflared
+    restart: unless-stopped
+    # network_mode host: precisa de alcançar 127.0.0.1:8080 (Caddy publicado no loopback).
+    network_mode: host
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${TUNNEL_TOKEN:?defina TUNNEL_TOKEN no .env}"]
+    depends_on:
+      caddy:
+        condition: service_started
+
+volumes:
+  ulises_prod_pgdata:
+  ulises_prod_caddy_data:
+  ulises_prod_caddy_config:
+
+networks:
+  ulises:
+    driver: bridge
