@@ -51,3 +51,20 @@ export function openDownloadUrl(url: string): Promise<void> {
 export function openPreviewUrl(url: string): Promise<void> {
   return openExternalUrl(url, { newTab: true });
 }
+
+/**
+ * Ajusta o estilo dos ícones das system bars nativas (Android edge-to-edge).
+ * "LIGHT" = ícones/conteúdo escuros sobre fundo claro (Header principal);
+ * "DARK" = ícones claros sobre fundo escuro (drawer/sidebar aberto).
+ */
+export async function setSystemBarsStyle(style: "LIGHT" | "DARK"): Promise<void> {
+  if (nativePlatform() !== "android") return;
+  try {
+    const { SystemBars, SystemBarsStyle } = await import("@capacitor/core");
+    await SystemBars.setStyle({
+      style: style === "DARK" ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+    });
+  } catch {
+    // SystemBars é opcional; falhas não devem afetar a UI.
+  }
+}

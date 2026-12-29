@@ -279,7 +279,13 @@ export default function SharePage() {
     : "This link does not expire";
 
   return (
-    <div className="relative min-h-dvh overflow-hidden bg-slate-950 px-4 py-6 text-slate-900 sm:px-6">
+    <div
+      className="relative min-h-dvh overflow-hidden bg-slate-950 px-4 py-6 text-slate-900 sm:px-6"
+      style={{
+        paddingTop: "calc(1.5rem + var(--safe-top))",
+        paddingBottom: "calc(1.5rem + var(--safe-bottom))",
+      }}
+    >
       <div
         className="pointer-events-none absolute inset-0 opacity-80"
         style={{

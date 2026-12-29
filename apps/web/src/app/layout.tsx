@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import { AuthProvider } from "@/components/AuthProvider";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
+import { MobileUpdatePrompt } from "@/components/MobileUpdatePrompt";
 
 export const metadata: Metadata = {
   title: "Ulises — Personal Cloud",
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="min-h-dvh bg-slate-50 text-slate-900 antialiased">
         <AuthProvider>{children}</AuthProvider>
         <ServiceWorkerRegister />
+        <MobileUpdatePrompt />
       </body>
     </html>
   );

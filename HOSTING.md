@@ -135,19 +135,59 @@ ou `docker compose -f docker-compose.prod.yml up -d api`.
 
 ## Mobile (Capacitor / APK)
 
-A APK pode ser compilada no **GitHub Actions** (`.github/workflows/mobile-build.yml`),
+A APK é compilada no **GitHub Actions** (`.github/workflows/mobile-build.yml`),
 sem precisar de Android Studio na máquina local — o projeto `apps/mobile/android` é
 gerado no runner, o web é compilado com `FRONT_URL` (`https://ulises.cleiva.dev` ou
-repository variable `ULISES_FRONT_URL`) e o Gradle produz a APK debug.
+repository variable `ULISES_FRONT_URL`) e o Gradle produz a APK.
 
 ```text
 Actions → "Mobile build (Android APK)" → Run workflow
   (ou push para main/master; tags v* e "publish_release" criam GitHub Release)
-→ artifact `ulises-android` (dist/Ulises-<versão>-debug.apk)
+→ artifact `ulises-android` (dist/Ulises.apk, dist/Ulises-<versão>.apk, dist/latest.json)
+→ release rolling `android-latest` (link fixo do botão de download)
 ```
 
 O workflow corre `npm ci`, instala Android SDK API 37 + build-tools 37.0.0 (mesmo
-esquema do `omni_apk`), executa `scripts/mobile/sync.sh` e `./gradlew assembleDebug`.
+esquema do `omni_apk`), executa `scripts/mobile/sync.sh`, compila com
+`./gradlew assembleRelease` (se houver secrets de assinatura) ou `assembleDebug`
+(fallback) e publica `latest.json` com versão/build para a app detetar updates.
+
+### Versão e atualizações automáticas
+
+A versão vive nos `package.json` do monorepo (`npm run version:bump -- patch|minor|major|x.y.z`
+atualiza raiz, `apps/*`, `packages/*` e `package-lock.json`). O Android deriva
+`versionName` dessa versão e `versionCode = major*1_000_000 + minor*1_000 + patch`
+(`scripts/mobile/android-version.mjs`); o `patch-android.mjs` aplica isso ao
+`build.gradle` gerado no `sync.sh`.
+
+Dentro da app Android, `MobileUpdatePrompt` consulta `GET /api/v1/mobile/latest`
+ao abrir e ao voltar do background (e a cada 30 min). Se o `versionCode` da
+release `android-latest` for maior que o instalado, aparece um banner com
+"Download update" (abre o APK no browser do sistema para instalar por cima).
+
+### Assinatura estável (necessária para atualizar sem desinstalar)
+
+O Android só aceita instalar uma APK por cima de outra se tiver a **mesma
+assinatura**. Gera uma keystore local (fora do repo, chmod 600) e adiciona 4
+secrets no GitHub (Settings → Secrets and variables → Actions):
+
+```bash
+bash scripts/mobile/create-keystore.sh
+# adicionar:
+#   ANDROID_KEYSTORE_BASE64   (conteúdo de ~/.config/ulises/android-release.keystore.b64)
+#   ANDROID_KEYSTORE_PASSWORD (linha no ~/.config/ulises/android-release.env)
+#   ANDROID_KEY_ALIAS
+#   ANDROID_KEY_PASSWORD
+```
+
+Com os secrets definidos o workflow compila release assinado (`Ulises-0.1.1.apk`);
+sem eles compila debug (`Ulises-0.1.1-debug.apk`). Ao mudar de debug para
+assinatura estável (ou entre debug builds de runners diferentes) é preciso
+desinstalar a app uma vez; depois todas as atualizações instalam por cima.
+
+Para criar uma release versionada: `npm run version:bump -- patch` (ou minor) →
+commit → `git tag v0.1.1 && git push origin main --tags`. O workflow valida que a
+tag `vX.Y.Z` coincide com a versão do `package.json`.
 
 ### Compilar localmente (opcional, sem Android Studio)
 
@@ -167,8 +207,10 @@ adb install -r apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
 O web deteta a plataforma nativa (`apps/web/src/lib/platform.ts`): downloads e PDF
 abrem no browser do sistema (`@capacitor/browser`); ZIPs/blobs na app são gravados
 na cache e abertos na share sheet (`@capacitor/filesystem` + `@capacitor/share`).
-A APK v0.1 é **Cloud-only**; a área **Local** (ficheiros do dispositivo +
-transferências) é o próximo marco.
+As safe areas Android são tratadas pelo plugin core `SystemBars` (`insetsHandling:
+"css"` + variáveis `--safe-top/--safe-bottom` em `globals.css`). O service worker
+PWA fica desligado dentro da app nativa. A APK v0.1 é **Cloud-only**; a área
+**Local** (ficheiros do dispositivo + transferências) é o próximo marco (v0.2).
 
 ## Troubleshooting
 

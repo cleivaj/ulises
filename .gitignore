@@ -21,3 +21,7 @@ apps/mobile/.gradle/
 
 # OS
 .DS_Store
+
+# Android signing keys (nunca no repo)
+*.keystore
+*.jks

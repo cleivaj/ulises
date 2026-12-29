@@ -76,7 +76,7 @@ import {
   sha256OfFile,
 } from "@/lib/api";
 import { formatBytes, formatDate, initials, localId } from "@/lib/format";
-import { openDownloadUrl } from "@/lib/platform";
+import { nativePlatform, openDownloadUrl, setSystemBarsStyle } from "@/lib/platform";
 import {
   btnPrimary,
   btnSecondary,
@@ -180,6 +180,15 @@ export function Explorer() {
   const [uploads, setUploads] = useState<UploadTask[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Status bar: ícones escuros no ecrã claro; claros quando o drawer escuro abre.
+  useEffect(() => {
+    if (nativePlatform() !== "android") return;
+    void setSystemBarsStyle(mobileNavOpen ? "DARK" : "LIGHT");
+    return () => {
+      if (mobileNavOpen) void setSystemBarsStyle("LIGHT");
+    };
+  }, [mobileNavOpen]);
 
   // Modais
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -1265,7 +1274,15 @@ export function Explorer() {
   );
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-slate-50 text-slate-900">
+    <div
+      className="flex h-dvh w-full overflow-hidden bg-slate-50 text-slate-900"
+      style={{
+        paddingTop: "var(--safe-top)",
+        paddingBottom: "var(--safe-bottom)",
+        paddingLeft: "var(--safe-left)",
+        paddingRight: "var(--safe-right)",
+      }}
+    >
       {/* Sidebar desktop */}
       <aside className="hidden w-72 shrink-0 flex-col bg-slate-950 md:flex">{sidebar}</aside>
 
@@ -1277,13 +1294,20 @@ export function Explorer() {
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
-          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw] animate-fade-in bg-slate-950 shadow-2xl">
+          <aside
+            className="absolute inset-y-0 left-0 w-72 max-w-[85vw] animate-fade-in bg-slate-950 shadow-2xl"
+            style={{
+              paddingTop: "var(--safe-top)",
+              paddingBottom: "var(--safe-bottom)",
+            }}
+          >
             {sidebar}
             <button
               type="button"
               onClick={() => setMobileNavOpen(false)}
               aria-label="Close menu"
-              className="absolute right-3 top-5 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+              className="absolute right-3 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+              style={{ top: "calc(1.25rem + var(--safe-top))" }}
             >
               <X className="h-4 w-4" />
             </button>
@@ -1557,7 +1581,10 @@ export function Explorer() {
 
       {/* Painel de transferências */}
       {uploads.length > 0 && (
-        <div className="fixed bottom-4 right-4 z-40 w-[min(22rem,calc(100vw-2rem))] animate-scale-in rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
+        <div
+          className="fixed right-4 z-40 w-[min(22rem,calc(100vw-2rem))] animate-scale-in rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"
+          style={{ bottom: "calc(1rem + var(--safe-bottom))" }}
+        >
           <div className="mb-2 flex items-center justify-between px-1">
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Transfers

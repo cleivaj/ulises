@@ -4,14 +4,32 @@ import workspaceRoutes from "../../modules/Workspace/presentation/routes/workspa
 import invitationRoutes from "../../modules/Workspace/presentation/routes/invitation.routes";
 import filesystemRoutes from "../../modules/Filesystem/presentation/routes/filesystem.routes";
 import publicShareRoutes from "../../modules/Filesystem/presentation/routes/publicShare.routes";
+import { getLatestAndroidRelease } from "../utils/githubRelease.util";
+import { createRateLimiter } from "../middleware/rateLimit.middleware";
 
 const router = Router();
+const mobileLatestLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 240,
+  name: "mobile-latest",
+});
 
 router.get("/health", (_req, res) => {
   res.status(200).json({
     message: null,
     payload: { status: "ok", service: "olimpo-api", timestamp: new Date().toISOString() },
   });
+});
+
+// Metadados públicos da última APK Android (a app nativa consulta ao arrancar
+// para mostrar "Update available" quando há uma versão mais recente).
+router.get("/mobile/latest", mobileLatestLimiter, async (_req, res, next) => {
+  try {
+    const payload = await getLatestAndroidRelease();
+    res.status(200).json({ message: null, payload });
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.use("/auth", authRoutes);

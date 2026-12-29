@@ -17,6 +17,18 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: "https",
   },
+  plugins: {
+    // Plugin core do Capacitor 9: injeta as safe areas em --safe-area-inset-*.
+    // O CSS do web usa --safe-top/--safe-bottom (globals.css) para o header
+    // não ficar por baixo da barra de estado no Android edge-to-edge.
+    SystemBars: {
+      insetsHandling: "css",
+      initialViewportFitValueHint: "cover",
+      // UI principal é clara -> ícones da status bar escuros ("LIGHT" no
+      // vocabulário do plugin = dark content on light background).
+      style: "LIGHT",
+    },
+  },
 };
 
 export default config;

@@ -1,6 +1,6 @@
 {
   "name": "@ulises/mobile",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Ulises mobile shell — Capacitor wrapper around apps/web static export",
   "scripts": {
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
     "@capacitor/browser": "^9.0.3",
     "@capacitor/core": "^9.2.1",
     "@capacitor/filesystem": "^9.0.0",

@@ -334,6 +334,7 @@ endpoints (presign/parts/complete/abort) to 600 requests / 15 min; responses inc
 | `npm run db:migrate` | `prisma migrate dev` |
 | `npm run db:generate` | Regenerate Prisma Client into `apps/api/src/generated/prisma` |
 | `npm run mobile:sync` | Rebuilds web and copies `out/` into the Capacitor project |
+| `npm run version:bump -- patch\|minor\|major\|x.y.z` | Bumps the monorepo version in all `package.json` files + `package-lock.json` (same version drives Android `versionName`/`versionCode`) |
 
 ## Hosting (produção)
 
@@ -371,6 +372,15 @@ device build it must point to an API reachable from the phone (LAN IP or HTTPS d
 `localhost`, and the storage bucket CORS must allow the Capacitor origins
 (`capacitor://localhost`, `https://localhost`).
 
+**Versioning & updates:** `package.json` is the single source of truth
+(`npm run version:bump -- patch|minor|major|x.y.z`). The Android app checks
+`GET /api/v1/mobile/latest` on launch/resume against the rolling `android-latest`
+release and shows an in-app update banner (`MobileUpdatePrompt`). Stable
+sideload updates require the same signing key: run
+`bash scripts/mobile/create-keystore.sh` once and add the four
+`ANDROID_KEYSTORE_*` / `ANDROID_KEY_*` GitHub Actions secrets (see
+[`HOSTING.md`](./HOSTING.md#mobile-capacitor--apk)).
+
 ## Tests & quality
 
 ```bash
@@ -381,7 +391,7 @@ npm run db:deploy -w @ulises/api  # apply migrations (production/CI)
 npm run smoke                     # E2E smoke suites against a running API
 ```
 
-Jest (17 suites, 100 tests) covers domain utilities, RBAC policy, share-link entity
+Jest (18 suites, 102 tests) covers domain utilities, RBAC policy, share-link entity
 (expiry, revocation, download flags/limits) and share access tokens, rate limiting
 (memory + Redis store contract + fallback), multipart upload validation helpers,
 thumbnail helpers + real `sharp`/`pdftoppm`/`ffmpeg` render tests (images, PDF, video,

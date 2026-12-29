@@ -32,3 +32,5 @@ if [ ! -d android ]; then
   npx cap add android
 fi
 npx cap sync android
+cd "$ROOT"
+node scripts/mobile/patch-android.mjs

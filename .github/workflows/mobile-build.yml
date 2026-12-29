@@ -4,12 +4,26 @@ name: Mobile build (Android APK)
 # O projeto `apps/mobile/android` é gerado no runner (está gitignored):
 #   1. npm ci (monorepo)
 #   2. scripts/mobile/sync.sh: build do web com o domínio público + cap add/sync
-#   3. ./gradlew assembleDebug
-#   4. artifact `ulises-android` (APK debug, instalável via sideload)
+#   3. ./gradlew assembleRelease (com secrets de assinatura) ou assembleDebug
+#   4. artifact `ulises-android` com Ulises.apk, APK versionada e latest.json
+#   5. release rolling `android-latest` com os downloads públicos
+#
+# Assinatura estável (recomendado para atualizações automáticas via APK):
+#   ANDROID_KEYSTORE_BASE64   keystore .jks em base64 (uma linha)
+#   ANDROID_KEYSTORE_PASSWORD
+#   ANDROID_KEY_ALIAS
+#   ANDROID_KEY_PASSWORD
+# Sem estes secrets a APK é debug (instalável, mas o Android exige desinstalar
+# a anterior para aceitar um build assinado com outra chave).
+#
+# Versão: `apps/mobile/package.json` (sincronizada com o monorepo via
+# `npm run version:bump -- patch|minor|major|x.y.z`). O versionCode Android é
+# derivado daí (major*1_000_000 + minor*1_000 + patch) e publicado no
+# `latest.json` para a app verificar atualizações sem Play Store.
 #
 # Triggers:
-#   • push main/master: build + artifact na página da run
-#   • push tags v*: build + GitHub Release com o APK
+#   • push main/master: build + artifact + atualiza release android-latest
+#   • push tags v*: build + GitHub Release com a APK
 #   • manual (Actions → "Mobile build (Android APK)" → Run workflow), com opção
 #     de publicar Release
 #
@@ -80,26 +94,90 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Compute version (package.json → Android)
+        run: node scripts/mobile/android-version.mjs --env >> "$GITHUB_ENV"
+
+      - name: Check signing secrets
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 definido mas faltam ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD."
+              exit 1
+            fi
+            echo "has=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Decode release keystore
+        if: steps.signing.outputs.has == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ulises-release.keystore"
+          chmod 600 "$RUNNER_TEMP/ulises-release.keystore"
+
       - name: Sync web + Capacitor (Android)
         run: bash scripts/mobile/sync.sh
 
-      - name: Build debug APK
+      - name: Build signed release APK
+        if: steps.signing.outputs.has == 'true'
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/ulises-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x apps/mobile/android/gradlew
+          (cd apps/mobile/android && ./gradlew assembleRelease --no-daemon)
+
+      - name: Build debug APK (sem keystore de release)
+        if: steps.signing.outputs.has != 'true'
         run: |
           chmod +x apps/mobile/android/gradlew
           (cd apps/mobile/android && ./gradlew assembleDebug --no-daemon)
 
-      - name: Collect artifacts
+      - name: Collect artifacts + latest.json
         id: collect
+        env:
+          SIGNED: ${{ steps.signing.outputs.has }}
         run: |
+          set -euo pipefail
           mkdir -p dist
-          VERSION="$(node -p "require('./package.json').version")"
-          APK="apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ "$SIGNED" = "true" ]; then
+            APK="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+            SUFFIX=""
+            VARIANT="release"
+          else
+            APK="apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
+            SUFFIX="-debug"
+            VARIANT="debug"
+          fi
           [ -f "$APK" ] || { echo "APK não encontrada em $APK" >&2; exit 1; }
-          cp "$APK" "dist/Ulises-${VERSION}-debug.apk"
+          cp "$APK" "dist/Ulises-${APP_VERSION_NAME}${SUFFIX}.apk"
           # Nome fixo para o botão "Download Android app (APK)" no web
           # (releases/download/android-latest/Ulises.apk).
           cp "$APK" "dist/Ulises.apk"
-          echo "apk=dist/Ulises-${VERSION}-debug.apk" >> "$GITHUB_OUTPUT"
+          SHA256="$(sha256sum dist/Ulises.apk | awk '{print $1}')"
+          VARIANT="$VARIANT" SHA256="$SHA256" node -e '
+            const fs = require("node:fs");
+            const meta = {
+              version: process.env.APP_VERSION_NAME,
+              build: Number(process.env.APP_VERSION_CODE),
+              variant: process.env.VARIANT,
+              sha256: process.env.SHA256,
+              publishedAt: new Date().toISOString(),
+            };
+            fs.writeFileSync("dist/latest.json", JSON.stringify(meta, null, 2) + "\n");
+          '
+          echo "apk=dist/Ulises-${APP_VERSION_NAME}${SUFFIX}.apk" >> "$GITHUB_OUTPUT"
+          echo "variant=$VARIANT" >> "$GITHUB_OUTPUT"
           ls -lh dist
 
       - name: Upload Android artifact
@@ -128,13 +206,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           TAG="android-latest"
+          VERSION="$(jq -r .version dist/latest.json)"
+          BUILD="$(jq -r .build dist/latest.json)"
+          VARIANT="$(jq -r .variant dist/latest.json)"
+          NOTES="APK Android v${VERSION} (build ${BUILD}, ${VARIANT}). A app verifica automaticamente esta release e mostra o aviso de atualização."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/Ulises.apk dist/Ulises-*-debug.apk --clobber
+            gh release upload "$TAG" dist/Ulises.apk dist/Ulises-*.apk dist/latest.json --clobber
+            gh release edit "$TAG" --title "Ulises Android (latest) — v${VERSION}" --notes "$NOTES"
           else
-            gh release create "$TAG" dist/Ulises.apk dist/Ulises-*-debug.apk \
-              --title "Ulises Android (latest)" \
-              --notes "APK debug mais recente da branch principal. Instalar por sideload (permitir fontes desconhecidas)." \
+            gh release create "$TAG" dist/Ulises.apk dist/Ulises-*.apk dist/latest.json \
+              --title "Ulises Android (latest) — v${VERSION}" \
+              --notes "$NOTES" \
               --prerelease
           fi
 
@@ -161,10 +245,15 @@ jobs:
       - name: Compute release tag
         id: version
         run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
           if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
             TAG="${GITHUB_REF#refs/tags/}"
+            if [ "$TAG" != "v${PKG_VERSION}" ]; then
+              echo "::error::Tag $TAG não corresponde à versão do package.json (v${PKG_VERSION})."
+              exit 1
+            fi
           else
-            TAG="v$(node -p "require('./package.json').version")"
+            TAG="v${PKG_VERSION}"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 

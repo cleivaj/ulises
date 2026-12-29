@@ -18,7 +18,15 @@ export function AuthShell({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-dvh bg-slate-50">
+    <div
+      className="flex min-h-dvh bg-slate-50"
+      style={{
+        paddingTop: "var(--safe-top)",
+        paddingBottom: "var(--safe-bottom)",
+        paddingLeft: "var(--safe-left)",
+        paddingRight: "var(--safe-right)",
+      }}
+    >
       {/* Painel de marca (desktop) */}
       <aside className="relative hidden w-1/2 max-w-2xl flex-col justify-between overflow-hidden bg-slate-950 p-12 text-white lg:flex">
         <div
