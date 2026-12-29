@@ -370,6 +370,16 @@ export function LocalExplorer({
     };
   }, [externalUri, accessGranted, handleIncomingUri, onExternalUriHandled]);
 
+  // Recarrega quando os originais são apagados depois de um upload.
+  useEffect(() => {
+    const onLocalChanged = () => {
+      if (currentUri) void loadDirectory(currentUri, crumbs);
+      else void loadStorage(false);
+    };
+    window.addEventListener("ulises-local-files-changed", onLocalChanged);
+    return () => window.removeEventListener("ulises-local-files-changed", onLocalChanged);
+  }, [currentUri, crumbs, loadDirectory, loadStorage]);
+
   // Pesquisa recursiva na pasta atual (debounce 350 ms).
   useEffect(() => {
     const query = searchQuery.trim();

@@ -70,6 +70,7 @@ import { FileThumbnail } from "./FileThumbnail";
 import { FolderPicker } from "./FolderPicker";
 import { MembersModal } from "./MembersModal";
 import { LocalExplorer } from "./LocalExplorer";
+import { Modal } from "./Modal";
 import { LocalFolderPicker } from "./LocalFolderPicker";
 import { OfflineExplorer } from "./OfflineExplorer";
 import { ApkDownloadLink } from "./ApkDownloadLink";
@@ -110,6 +111,7 @@ import {
   type QueuedUploadJob,
 } from "@/lib/offline";
 import {
+  btnDanger,
   btnPrimary,
   btnSecondary,
   iconBtn,
@@ -273,6 +275,8 @@ export function Explorer() {
   const [queuedDownloadJobs, setQueuedDownloadJobs] = useState<QueuedDownloadJob[]>([]);
   const [online, setOnline] = useState(true);
   const [queueTick, setQueueTick] = useState(0);
+  const [localCleanup, setLocalCleanup] = useState<{ entries: LocalEntry[] } | null>(null);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
 
   useEffect(() => {
     setLocalAvailable(isLocalFilesAvailable());
@@ -827,7 +831,7 @@ export function Explorer() {
     taskId: string,
     source: UploadSource,
     target: UploadTarget,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     const control = ensureControl(taskId);
     uploadRetryRef.current.set(taskId, { source, target });
     patchUpload(taskId, { status: "uploading", error: undefined });
@@ -922,7 +926,7 @@ export function Explorer() {
               patchUpload(taskId, { progress: 1, status: "done" });
               await refreshAfterMutation();
               autoRemoveUpload(taskId);
-              return;
+              return true;
             }
             if (status.status === "CANCELLED") throw new Error("Upload was cancelled");
             status.uploadedParts.forEach((partNumber) =>
@@ -933,8 +937,7 @@ export function Explorer() {
               // Sessão expirada/desconhecida no servidor: recomeçar do zero.
               uploadSessionsRef.current.delete(taskId);
               control.uploadedParts.clear();
-              await runUploadTask(taskId, source, target);
-              return;
+              return await runUploadTask(taskId, source, target);
             }
             throw err;
           }
@@ -1012,6 +1015,7 @@ export function Explorer() {
       patchUpload(taskId, { progress: 1, status: "done" });
       await refreshAfterMutation();
       autoRemoveUpload(taskId);
+      return true;
     } catch (err) {
       if (err instanceof UploadCancelledError) {
         if (session) abortUploadSession(session.uploadId);
@@ -1019,7 +1023,7 @@ export function Explorer() {
         uploadSessionsRef.current.delete(taskId);
         uploadRetryRef.current.delete(taskId);
         setUploads((prev) => prev.filter((task) => task.id !== taskId));
-        return;
+        return false;
       }
       if (
         source.kind === "local" &&
@@ -1048,9 +1052,10 @@ export function Explorer() {
         );
         queueBackoffUntilRef.current = Date.now() + 20000;
         setNotice(`Queued offline upload: ${source.name}`);
-        return;
+        return false;
       }
       patchUpload(taskId, { status: "error", error: getErrorMessage(err) });
+      return false;
     }
   };
 
@@ -1142,13 +1147,41 @@ export function Explorer() {
       })),
     ]);
     void (async () => {
+      let allOk = true;
       for (const { taskId, source, parentId: destination } of pending) {
-        if (uploadControlsRef.current.get(taskId)?.cancelled) continue;
-        await runUploadTask(taskId, source, { parentId: destination });
+        if (uploadControlsRef.current.get(taskId)?.cancelled) {
+          allOk = false;
+          continue;
+        }
+        const ok = await runUploadTask(taskId, source, { parentId: destination });
+        if (!ok) allOk = false;
+      }
+      if (allOk && !options.fromQueue) {
+        setLocalCleanup({ entries });
       }
     })();
   };
   uploadLocalEntriesRef.current = uploadLocalEntries;
+
+  const deleteLocalOriginals = async () => {
+    const cleanup = localCleanup;
+    if (!cleanup) return;
+    setCleanupBusy(true);
+    setError(null);
+    try {
+      for (const entry of cleanup.entries) {
+        await localFiles.delete(entry.uri);
+      }
+      setLocalCleanup(null);
+      setNotice("Deleted originals from phone");
+      window.dispatchEvent(new Event("ulises-local-files-changed"));
+    } catch (err) {
+      setError(getErrorMessage(err));
+      window.dispatchEvent(new Event("ulises-local-files-changed"));
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
 
   const ensureLocalFolder = async (parentUri: string, desiredName: string) => {
     for (let i = 0; i < 100; i++) {
@@ -2480,6 +2513,56 @@ export function Explorer() {
           await saveCloudEntryToLocal(target, parentUri, label);
         }}
       />
+
+      <Modal
+        open={!!localCleanup}
+        title="Delete originals from phone?"
+        onClose={() => {
+          if (!cleanupBusy) setLocalCleanup(null);
+        }}
+      >
+        <p className="text-sm leading-relaxed text-slate-600">
+          Upload complete. Do you want to delete the original{" "}
+          {localCleanup?.entries.length === 1 ? "item" : "items"} from your phone to free
+          up space? This cannot be undone (copies in Cloud are kept).
+        </p>
+        {localCleanup && (
+          <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+            {localCleanup.entries.slice(0, 20).map((entry) => (
+              <li key={entry.uri} className="flex items-center gap-2">
+                <span className="truncate">{entry.name}</span>
+                {entry.isDirectory && (
+                  <span className="shrink-0 text-xs text-slate-400">(folder)</span>
+                )}
+              </li>
+            ))}
+            {localCleanup.entries.length > 20 && (
+              <li className="text-xs text-slate-400">
+                + {localCleanup.entries.length - 20} more…
+              </li>
+            )}
+          </ul>
+        )}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            disabled={cleanupBusy}
+            onClick={() => setLocalCleanup(null)}
+            className={btnSecondary}
+          >
+            Keep on phone
+          </button>
+          <button
+            type="button"
+            disabled={cleanupBusy}
+            onClick={() => void deleteLocalOriginals()}
+            className={btnDanger}
+          >
+            {cleanupBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+            Delete originals
+          </button>
+        </div>
+      </Modal>
 
       <MembersModal
         open={membersOpen}
