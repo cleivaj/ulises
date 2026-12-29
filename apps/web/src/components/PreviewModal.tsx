@@ -61,6 +61,16 @@ export function PreviewModal({
 
   const kind: PreviewKind = file ? classify(file) : "other";
 
+  const openFreshPdfInBrowser = async () => {
+    if (!file) return;
+    try {
+      const data = await apiFetch<PreviewUrlDTO>(`/files/${file.id}/preview`);
+      await openPreviewUrl(data.url);
+    } catch (err) {
+      setError(getErrorMessage(err));
+    }
+  };
+
   useEffect(() => {
     if (!file) {
       setUrl(null);
@@ -170,7 +180,7 @@ export function PreviewModal({
                   <div className="mt-2 flex flex-wrap justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => void openPreviewUrl(url)}
+                      onClick={() => void openFreshPdfInBrowser()}
                       className={btnSecondary}
                     >
                       Open PDF in browser

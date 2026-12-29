@@ -68,6 +68,7 @@ async function refreshSession(): Promise<boolean> {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken: session.refreshToken }),
+        cache: "no-store",
       });
       if (!res.ok) return false;
       const json = (await res.json()) as ApiEnvelope<AuthPayloadDTO>;
@@ -118,6 +119,7 @@ async function fetchWithRefresh(
       headers: init.headers(),
       body: init.body,
       signal,
+      cache: "no-store",
     });
 
   let res = await doRequest();

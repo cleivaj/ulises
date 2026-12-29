@@ -15,7 +15,7 @@ export const MAX_NAME_LENGTH = 255;
 export const UPLOAD_URL_TTL_SECONDS = 15 * 60;
 
 /** TTL do URL pré-assinado de download (10 min). */
-export const DOWNLOAD_URL_TTL_SECONDS = 10 * 60;
+export const DOWNLOAD_URL_TTL_SECONDS = 60 * 60;
 
 /** Uploads maiores que isto usam S3 multipart (partes de 8 MiB). */
 export const MULTIPART_THRESHOLD_BYTES = 8 * 1024 * 1024;

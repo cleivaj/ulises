@@ -14,6 +14,12 @@ export function createApp(): Express {
 
   app.use(helmet());
   app.use(corsMiddleware);
+  // Respostas da API contêm tokens, URLs pré-assinadas e dados privados:
+  // nunca deixar que o browser/WebView as sirva da cache HTTP (URLs expiradas).
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
   app.use(compression());
   app.use(express.json({ limit: "1mb" }));
 

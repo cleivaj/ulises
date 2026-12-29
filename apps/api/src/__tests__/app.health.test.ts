@@ -57,6 +57,7 @@ describe("Olimpo API (HTTP smoke, sem BD)", () => {
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
     expect(res.headers["x-frame-options"] ?? res.headers["content-security-policy"]).toBeTruthy();
     expect(res.headers["x-powered-by"]).toBeUndefined();
+    expect(res.headers["cache-control"]).toContain("no-store");
   });
 
   it("GET /auth/config reports public registration status", async () => {
