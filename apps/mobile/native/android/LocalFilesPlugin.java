@@ -1206,10 +1206,11 @@ public class LocalFilesPlugin extends Plugin {
     @PluginMethod
     public void openPdfPreview(PluginCall call) {
         String urlString = call.getString("url");
+        String sourceUri = call.getString("uri");
         String cacheKey = call.getString("cacheKey");
         JSObject headers = call.getObject("headers");
-        if (urlString == null || cacheKey == null) {
-            call.reject("url and cacheKey are required");
+        if (cacheKey == null || (urlString == null && sourceUri == null)) {
+            call.reject("url or uri, and cacheKey are required");
             return;
         }
         runAsync(() -> {
@@ -1223,7 +1224,24 @@ public class LocalFilesPlugin extends Plugin {
                     File temp = new File(dir, cacheFile.getName() + ".tmp");
                     if (temp.exists()) temp.delete();
                     try {
-                        streamUrlToFile(urlString, headers, temp);
+                        if (sourceUri != null) {
+                            File local = fileFromUri(sourceUri);
+                            if (local == null || !local.isFile()) {
+                                throw new IOException("Local PDF not found");
+                            }
+                            try (
+                                InputStream in = new FileInputStream(local);
+                                OutputStream out = new FileOutputStream(temp)
+                            ) {
+                                byte[] buffer = new byte[BUFFER_SIZE];
+                                int read;
+                                while ((read = in.read(buffer)) >= 0) {
+                                    out.write(buffer, 0, read);
+                                }
+                            }
+                        } else {
+                            streamUrlToFile(urlString, headers, temp);
+                        }
                         if (!temp.renameTo(cacheFile)) {
                             throw new IOException("Could not store the PDF in cache");
                         }

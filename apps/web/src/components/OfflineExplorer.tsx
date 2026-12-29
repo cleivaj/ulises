@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   CloudOff,
+  ExternalLink,
   FileDown,
   FolderOpen,
   HardDriveDownload,
@@ -34,11 +35,17 @@ import {
   type QueuedDownloadJob,
   type QueuedUploadJob,
 } from "@/lib/offline";
-import { isLocalFilesAvailable, localFiles } from "@/lib/localFiles";
+import {
+  isLocalFilesAvailable,
+  localFiles,
+  localPdfCacheKey,
+} from "@/lib/localFiles";
 import { getErrorMessage } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { btnPrimary, iconBtn } from "@/lib/styles";
+import { btnPrimary, btnSecondary, iconBtn } from "@/lib/styles";
 import { FileTypeIcon } from "./FileTypeIcon";
+import { Modal } from "./Modal";
+import { NativePdfPreview } from "./NativePdfPreview";
 
 function entryIcon(entry: OfflineEntry) {
   return (
@@ -62,6 +69,7 @@ export function OfflineExplorer({ onOpenMenu }: { onOpenMenu: () => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const [pdfTarget, setPdfTarget] = useState<OfflineEntry | null>(null);
 
   const sync = useCallback(() => {
     const nextEntries = getOfflineEntries();
@@ -108,6 +116,13 @@ export function OfflineExplorer({ onOpenMenu }: { onOpenMenu: () => void }) {
     }
     if (!entry.localUri) {
       setError("The offline copy of this file is missing.");
+      return;
+    }
+    if (
+      (entry.mimeType ?? "").toLowerCase() === "application/pdf" ||
+      entry.name.toLowerCase().endsWith(".pdf")
+    ) {
+      setPdfTarget(entry);
       return;
     }
     setOpeningId(entry.id);
@@ -482,6 +497,41 @@ export function OfflineExplorer({ onOpenMenu }: { onOpenMenu: () => void }) {
           </div>
         )}
       </section>
+
+      <Modal
+        open={!!pdfTarget}
+        title={`PDF · ${pdfTarget?.name ?? ""}`}
+        onClose={() => setPdfTarget(null)}
+        maxWidth="max-w-4xl"
+      >
+        {pdfTarget?.localUri && (
+          <div className="space-y-3">
+            <NativePdfPreview
+              name={pdfTarget.name}
+              cacheKey={localPdfCacheKey(`${pdfTarget.localUri}:${pdfTarget.size}`)}
+              localUri={pdfTarget.localUri}
+            />
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  void localFiles.openFile(pdfTarget.localUri!, pdfTarget.mimeType)
+                }
+                className={btnSecondary}
+              >
+                <ExternalLink className="h-4 w-4" /> Open with app
+              </button>
+              <button
+                type="button"
+                onClick={() => void shareEntry(pdfTarget)}
+                className={btnSecondary}
+              >
+                <Share2 className="h-4 w-4" /> Share
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </>
   );
 }

@@ -173,7 +173,8 @@ export function PreviewModal({
             {kind === "pdf" &&
               (native ? (
                 <NativePdfPreview
-                  file={file}
+                  name={file.name}
+                  cacheKey={`${file.id}-v${file.version}`}
                   url={url}
                   onOpenInBrowser={() => void openFreshPdfInBrowser()}
                 />

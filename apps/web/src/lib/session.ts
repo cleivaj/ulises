@@ -46,6 +46,14 @@ export function setSession(payload: AuthPayloadDTO): void {
   emitSessionChange();
 }
 
+export function updateSessionUser(user: UserDTO): void {
+  if (!isBrowser()) return;
+  const session = getSession();
+  if (!session) return;
+  window.localStorage.setItem(AUTH_KEY, JSON.stringify({ ...session, user }));
+  emitSessionChange();
+}
+
 export function clearSession(): void {
   if (!isBrowser()) return;
   window.localStorage.removeItem(AUTH_KEY);

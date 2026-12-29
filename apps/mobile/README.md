@@ -1,7 +1,7 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.5.1 Híbrida + offline + PDF in-app + share sheet**
+a **mesma** do site, sem duplicação. Estado atual: **v0.6.0 Híbrida + offline + PDF in-app (Cloud/Local/Offline) + share sheet + perfil/tema**
 — login, explorador Cloud, previews, versões, partilhas, lixeira, gestor de
 ficheiros locais com **All files access** (armazenamento interno + SD card),
 transferências Local ↔ Cloud (ficheiros e pastas recursivas), copiar/mover/criar/
@@ -222,6 +222,18 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
   share sheet nativo na seleção ou na linha.
 - Pastas Cloud continuam a usar **Download as ZIP**, que na app abre a share
   sheet nativa com o ZIP.
+
+## Marco v0.6 — Perfil, tema claro/escuro e PDF local/offline
+
+- **Perfil (sidebar → avatar/engrenagem):** alterar nome (`PATCH /auth/profile`),
+  alterar palavra-passe (`POST /auth/change-password` com password atual) e
+  escolher tema **Light/Dark**.
+- **Tema escuro global** com transição suave (~0.4s) para não “cegar” ao trocar;
+  persistido em `localStorage` e aplicado antes do primeiro paint (script no
+  `<head>`), incluindo páginas de login/registo/partilha.
+- **Visualizador de PDF nativo também para Local files e Offline:** tocar num
+  `.pdf` local/offline abre o mesmo viewer in-app (PdfRenderer); continua a haver
+  “Open with app” e “Share” no modal.
 
 ## Próximos passos (planeado)
 

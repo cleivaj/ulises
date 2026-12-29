@@ -42,6 +42,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Settings,
   Share,
   Share2,
   Trash2,
@@ -74,6 +75,7 @@ import { LocalExplorer } from "./LocalExplorer";
 import { Modal } from "./Modal";
 import { LocalFolderPicker } from "./LocalFolderPicker";
 import { OfflineExplorer } from "./OfflineExplorer";
+import { ProfileModal } from "./ProfileModal";
 import { ApkDownloadLink } from "./ApkDownloadLink";
 import { PreviewModal } from "./PreviewModal";
 import { PromptModal } from "./PromptModal";
@@ -270,6 +272,7 @@ export function Explorer() {
   const [copyTarget, setCopyTarget] = useState<FileEntryDTO | null>(null);
   const [localAvailable, setLocalAvailable] = useState(false);
   const [pendingExternalUri, setPendingExternalUri] = useState<string | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [offlineEntries, setOfflineEntries] = useState<OfflineEntry[]>([]);
   const [pinningId, setPinningId] = useState<string | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
@@ -1905,13 +1908,37 @@ export function Explorer() {
         </div>
 
         <div className="flex items-center gap-3 border-t border-white/10 pt-4">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-sky-500 text-xs font-semibold text-white">
-            {initials(user?.name ?? "U")}
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-slate-100">{user?.name}</p>
-            <p className="truncate text-xs text-slate-400">{user?.email}</p>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setProfileOpen(true);
+              setMobileNavOpen(false);
+            }}
+            title="Profile & settings"
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left transition hover:opacity-90"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-sky-500 text-xs font-semibold text-white">
+              {initials(user?.name ?? "U")}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-slate-100">
+                {user?.name}
+              </span>
+              <span className="block truncate text-xs text-slate-400">{user?.email}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setProfileOpen(true);
+              setMobileNavOpen(false);
+            }}
+            title="Profile & settings"
+            aria-label="Profile and settings"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={() => void handleLogout()}
@@ -2615,6 +2642,8 @@ export function Explorer() {
           </button>
         </div>
       </Modal>
+
+      <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
 
       <MembersModal
         open={membersOpen}

@@ -185,6 +185,31 @@ assert(r.json.payload.items.some((i) => i.name === "renamed (2).txt" && i.kind =
 r = await api("POST", `/files/${projectId}/copy`, { parentId: nestedId });
 assert(r.status === 400 && r.json.errorCode === "INVALID_MOVE", "cannot copy folder into its descendant");
 
+// 12c. profile: update name + change password
+r = await api("PATCH", "/auth/profile", { name: "Smoke Renamed" });
+assert(r.status === 200 && r.json.payload.name === "Smoke Renamed", "update profile name");
+r = await api("GET", "/auth/me");
+assert(r.status === 200 && r.json.payload.name === "Smoke Renamed", "me reflects new name");
+r = await api("POST", "/auth/change-password", {
+  currentPassword: "wrong-password",
+  newPassword: "newsecret123",
+});
+assert(r.status === 400, "change password rejects wrong current password");
+r = await api("POST", "/auth/change-password", {
+  currentPassword: password,
+  newPassword: "newsecret123",
+});
+assert(r.status === 200, "change password works");
+r = await api("POST", "/auth/login", { email, password }, { auth: false, workspace: false });
+assert(r.status === 401, "old password rejected after change");
+r = await api(
+  "POST",
+  "/auth/login",
+  { email, password: "newsecret123" },
+  { auth: false, workspace: false },
+);
+assert(r.status === 200 && r.json.payload.token, "login with new password works");
+
 // 13. refresh rotation + logout
 r = await api("POST", "/auth/refresh", { refreshToken }, { auth: false, workspace: false });
 assert(r.status === 200 && r.json.payload.token, "refresh returns new token");

@@ -71,7 +71,8 @@ interface NativeLocalFilesPlugin {
     headers?: Record<string, string>;
   }): Promise<{ localUri: string; size: number }>;
   openPdfPreview(options: {
-    url: string;
+    url?: string;
+    uri?: string;
     cacheKey: string;
     headers?: Record<string, string>;
   }): Promise<{ pageCount: number }>;
@@ -231,6 +232,12 @@ export const localFiles = {
     return Number(result.pageCount ?? 0);
   },
 
+  async openLocalPdfPreview(uri: string, cacheKey: string): Promise<number> {
+    requireAvailable();
+    const result = await NativeLocalFiles.openPdfPreview({ uri, cacheKey });
+    return Number(result.pageCount ?? 0);
+  },
+
   async renderPdfPage(
     cacheKey: string,
     page: number,
@@ -298,3 +305,13 @@ export const localFiles = {
     return normalizeEntry(await NativeLocalFiles.downloadToFolder(options));
   },
 };
+
+/** Cache key determinística para PDFs locais/offline (FNV-1a). */
+export function localPdfCacheKey(value: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `local-${(hash >>> 0).toString(16)}`;
+}

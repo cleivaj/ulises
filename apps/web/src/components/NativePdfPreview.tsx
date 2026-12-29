@@ -10,7 +10,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import type { FileEntryDTO } from "@ulises/shared";
 import { getErrorMessage } from "@/lib/api";
 import { localFiles } from "@/lib/localFiles";
 import { btnSecondary, iconBtn } from "@/lib/styles";
@@ -21,15 +20,18 @@ import { btnSecondary, iconBtn } from "@/lib/styles";
  * mostramos a página como imagem com navegação e zoom.
  */
 export function NativePdfPreview({
-  file,
+  name,
+  cacheKey,
   url,
+  localUri,
   onOpenInBrowser,
 }: {
-  file: FileEntryDTO;
-  url: string;
-  onOpenInBrowser: () => void;
+  name: string;
+  cacheKey: string;
+  url?: string;
+  localUri?: string;
+  onOpenInBrowser?: () => void;
 }) {
-  const cacheKey = `${file.id}-v${file.version}`;
   const [pageCount, setPageCount] = useState(0);
   const [page, setPage] = useState(0);
   const [image, setImage] = useState<string | null>(null);
@@ -50,8 +52,12 @@ export function NativePdfPreview({
     setLoading(true);
     setError(null);
 
-    localFiles
-      .openPdfPreview(url, cacheKey)
+    const opening = localUri
+      ? localFiles.openLocalPdfPreview(localUri, cacheKey)
+      : url
+        ? localFiles.openPdfPreview(url, cacheKey)
+        : Promise.reject(new Error("No PDF source"));
+    opening
       .then((count) => {
         if (cancelled || seq !== initSeq.current) return;
         if (!count || count <= 0) throw new Error("PDF has no pages");
@@ -66,7 +72,7 @@ export function NativePdfPreview({
     return () => {
       cancelled = true;
     };
-  }, [url, cacheKey, retryTick]);
+  }, [url, localUri, cacheKey, retryTick]);
 
   useEffect(() => {
     if (pageCount <= 0) return;
@@ -171,27 +177,35 @@ export function NativePdfPreview({
               >
                 <RotateCcw className="h-4 w-4" /> Retry
               </button>
-              <button type="button" onClick={onOpenInBrowser} className={btnSecondary}>
-                <ExternalLink className="h-4 w-4" /> Open in browser
-              </button>
+              {onOpenInBrowser && (
+                <button type="button" onClick={onOpenInBrowser} className={btnSecondary}>
+                  <ExternalLink className="h-4 w-4" /> Open in browser
+                </button>
+              )}
             </div>
           </div>
         ) : image ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={image}
-            alt={`${file.name} — page ${page + 1}`}
+            alt={`${name} — page ${page + 1}`}
             className="mx-auto block h-auto rounded-lg bg-white shadow-sm"
             style={{ width: `${zoom * 100}%` }}
           />
         ) : null}
       </div>
 
-      <div className="flex justify-end">
-        <button type="button" onClick={onOpenInBrowser} className={`${btnSecondary} px-3 py-1.5 text-xs`}>
-          <ExternalLink className="h-3.5 w-3.5" /> Open in browser
-        </button>
-      </div>
+      {onOpenInBrowser && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={onOpenInBrowser}
+            className={`${btnSecondary} px-3 py-1.5 text-xs`}
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Open in browser
+          </button>
+        </div>
+      )}
     </div>
   );
 }

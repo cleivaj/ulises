@@ -94,6 +94,15 @@ export interface AuthPayloadDTO {
   user: UserDTO;
 }
 
+export interface UpdateProfileInputDTO {
+  name: string;
+}
+
+export interface ChangePasswordInputDTO {
+  currentPassword: string;
+  newPassword: string;
+}
+
 export interface RegisterInputDTO {
   name: string;
   email: string;

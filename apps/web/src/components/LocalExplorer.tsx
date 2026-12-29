@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CloudUpload,
   Copy,
+  ExternalLink,
   FileArchive,
   FolderInput,
   FolderOpen,
@@ -28,6 +29,7 @@ import {
   fileUriFromPath,
   isLocalFilesAvailable,
   localFiles,
+  localPdfCacheKey,
   pathFromFileUri,
 } from "@/lib/localFiles";
 import { getErrorMessage } from "@/lib/api";
@@ -36,6 +38,8 @@ import { btnPrimary, btnSecondary, iconBtn } from "@/lib/styles";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { FolderPicker } from "./FolderPicker";
 import { LocalFolderPicker } from "./LocalFolderPicker";
+import { Modal } from "./Modal";
+import { NativePdfPreview } from "./NativePdfPreview";
 import { PromptModal } from "./PromptModal";
 
 interface LocalCrumb {
@@ -50,6 +54,13 @@ interface LocalPlace {
 
 const FAVORITES_KEY = "ulises.local.favorites.v1";
 const RECENTS_KEY = "ulises.local.recents.v1";
+
+function isPdfEntry(entry: { name: string; mimeType: string | null }): boolean {
+  return (
+    (entry.mimeType ?? "").toLowerCase() === "application/pdf" ||
+    entry.name.toLowerCase().endsWith(".pdf")
+  );
+}
 
 function entryDate(entry: LocalEntry): string {
   if (!entry.lastModified) return "—";
@@ -120,6 +131,7 @@ export function LocalExplorer({
   const [zipBusy, setZipBusy] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const [zipEntries, setZipEntries] = useState<LocalEntry[]>([]);
+  const [pdfTarget, setPdfTarget] = useState<LocalEntry | null>(null);
   const [zipInitialName, setZipInitialName] = useState("archive.zip");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<LocalEntry[]>([]);
@@ -431,6 +443,10 @@ export function LocalExplorer({
       } else {
         void loadDirectory(entry.uri, [...crumbs, { uri: entry.uri, name: entry.name }]);
       }
+      return;
+    }
+    if (isPdfEntry(entry)) {
+      setPdfTarget(entry);
       return;
     }
     setError(null);
@@ -1228,6 +1244,41 @@ export function LocalExplorer({
           await reloadAfterMutation();
         }}
       />
+
+      <Modal
+        open={!!pdfTarget}
+        title={`PDF · ${pdfTarget?.name ?? ""}`}
+        onClose={() => setPdfTarget(null)}
+        maxWidth="max-w-4xl"
+      >
+        {pdfTarget && (
+          <div className="space-y-3">
+            <NativePdfPreview
+              name={pdfTarget.name}
+              cacheKey={localPdfCacheKey(
+                `${pdfTarget.uri}:${pdfTarget.lastModified}:${pdfTarget.size}`,
+              )}
+              localUri={pdfTarget.uri}
+            />
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void localFiles.openFile(pdfTarget.uri, pdfTarget.mimeType)}
+                className={btnSecondary}
+              >
+                <ExternalLink className="h-4 w-4" /> Open with app
+              </button>
+              <button
+                type="button"
+                onClick={() => void localFiles.shareFiles([pdfTarget.uri])}
+                className={btnSecondary}
+              >
+                <Share2 className="h-4 w-4" /> Share
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </>
   );
 }

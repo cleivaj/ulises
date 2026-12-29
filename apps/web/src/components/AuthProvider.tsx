@@ -18,6 +18,7 @@ import {
   getWorkspaceId,
   setSession,
   setWorkspaceId,
+  updateSessionUser,
 } from "@/lib/session";
 
 interface RegisterInput {
@@ -41,6 +42,8 @@ interface AuthContextValue {
   createWorkspace: (name: string) => Promise<WorkspaceDTO>;
   /** Reconsulta `/workspaces` (ex.: depois de aceitar um convite ou mudar o nome). */
   refreshWorkspaces: () => Promise<WorkspaceDTO[]>;
+  updateName: (name: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -179,6 +182,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return loadWorkspaces();
   }, [loadWorkspaces]);
 
+  const updateName = useCallback(async (name: string) => {
+    const updated = await apiFetch<UserDTO>("/auth/profile", {
+      method: "PATCH",
+      body: { name },
+      workspace: false,
+    });
+    updateSessionUser(updated);
+    setUser(updated);
+  }, []);
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      await apiFetch("/auth/change-password", {
+        method: "POST",
+        body: { currentPassword, newPassword },
+        workspace: false,
+      });
+    },
+    [],
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -192,6 +216,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       selectWorkspace,
       createWorkspace,
       refreshWorkspaces,
+      updateName,
+      changePassword,
     }),
     [
       user,
@@ -204,6 +230,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       selectWorkspace,
       createWorkspace,
       refreshWorkspaces,
+      updateName,
+      changePassword,
     ],
   );
 

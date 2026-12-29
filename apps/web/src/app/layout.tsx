@@ -26,6 +26,8 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 
+const themeInitScript = `(function(){try{var t=localStorage.getItem("ulises.theme");if(t!=="dark"&&t!=="light"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}if(t==="dark"){document.documentElement.classList.add("dark");}document.documentElement.style.colorScheme=t;}catch(e){}})();`;
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
@@ -35,7 +37,10 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="min-h-dvh bg-slate-50 text-slate-900 antialiased">
         <AuthProvider>{children}</AuthProvider>
         <ServiceWorkerRegister />

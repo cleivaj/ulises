@@ -20,3 +20,12 @@ export const RefreshTokenSchema = z.object({
 export const LogoutSchema = z.object({
   refreshToken: z.string().min(1).optional(),
 });
+
+export const UpdateProfileSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+});
+
+export const ChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(8).max(128),
+});

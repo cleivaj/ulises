@@ -7,5 +7,7 @@ export const AUTH_TOKENS = {
   RefreshTokenUseCase: Symbol.for("RefreshTokenUseCase"),
   LogoutUseCase: Symbol.for("LogoutUseCase"),
   GetMeUseCase: Symbol.for("GetMeUseCase"),
+  UpdateProfileUseCase: Symbol.for("UpdateProfileUseCase"),
+  ChangePasswordUseCase: Symbol.for("ChangePasswordUseCase"),
   AuthController: Symbol.for("AuthController"),
 } as const;

@@ -6,6 +6,8 @@ import { LoginUseCase } from "../../application/useCases/Login.useCase";
 import { RefreshTokenUseCase } from "../../application/useCases/RefreshToken.useCase";
 import { LogoutUseCase } from "../../application/useCases/Logout.useCase";
 import { GetMeUseCase } from "../../application/useCases/GetMe.useCase";
+import { UpdateProfileUseCase } from "../../application/useCases/UpdateProfile.useCase";
+import { ChangePasswordUseCase } from "../../application/useCases/ChangePassword.useCase";
 import { RequestMeta } from "../../application/dtos/Auth.dto";
 import { isRegistrationEnabled } from "../../../../config/features.config";
 
@@ -33,6 +35,12 @@ export class AuthController {
 
     @inject(TOKENS.GetMeUseCase)
     private readonly getMeUseCase: GetMeUseCase,
+
+    @inject(TOKENS.UpdateProfileUseCase)
+    private readonly updateProfileUseCase: UpdateProfileUseCase,
+
+    @inject(TOKENS.ChangePasswordUseCase)
+    private readonly changePasswordUseCase: ChangePasswordUseCase,
   ) {}
 
   public readonly register: RequestHandler = async (req, res, next): Promise<void> => {
@@ -94,6 +102,31 @@ export class AuthController {
     try {
       const payload = await this.getMeUseCase.execute(req.user!.id);
       res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly updateProfile: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const payload = await this.updateProfileUseCase.execute({
+        userId: req.user!.id,
+        name: req.body.name,
+      });
+      res.status(200).json({ message: "Profile updated", payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly changePassword: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      await this.changePasswordUseCase.execute({
+        userId: req.user!.id,
+        currentPassword: req.body.currentPassword,
+        newPassword: req.body.newPassword,
+      });
+      res.status(200).json({ message: "Password changed", payload: null });
     } catch (error) {
       next(error);
     }
