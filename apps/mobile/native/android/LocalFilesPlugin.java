@@ -156,9 +156,10 @@ public class LocalFilesPlugin extends Plugin {
         if ((takeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
             takeFlags |= Intent.FLAG_GRANT_READ_URI_PERMISSION;
         }
+        final int persistFlags = takeFlags;
         runAsync(() -> {
             try {
-                resolver().takePersistableUriPermission(uri, takeFlags);
+                resolver().takePersistableUriPermission(uri, persistFlags);
                 String raw = uri.toString();
                 Set<String> roots = storedRoots();
                 roots.add(raw);
