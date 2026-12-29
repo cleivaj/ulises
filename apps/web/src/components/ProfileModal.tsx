@@ -130,7 +130,7 @@ export function ProfileModal({
 
   return (
     <Modal open={open} title="Profile & settings" onClose={onClose} maxWidth="max-w-lg">
-      <div className="max-h-[74vh] space-y-6 overflow-y-auto pr-1">
+      <div className="max-h-[74vh] space-y-6 overflow-y-auto pr-4">
         {/* Profile */}
         <section>
           <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">

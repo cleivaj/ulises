@@ -242,7 +242,7 @@ export function ShareModal({
       onClose={onClose}
       maxWidth="max-w-xl"
     >
-      <div className="max-h-[72vh] space-y-5 overflow-y-auto pr-1">
+      <div className="max-h-[72vh] space-y-5 overflow-y-auto pr-4">
         <form onSubmit={handleCreate} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
           <div className="flex items-center gap-2 text-sm font-medium text-slate-800">
             <Link2 className="h-4 w-4 text-indigo-500" />

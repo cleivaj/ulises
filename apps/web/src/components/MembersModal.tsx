@@ -280,7 +280,7 @@ export function MembersModal({
       onClose={onClose}
       maxWidth="max-w-2xl"
     >
-      <div className="max-h-[72vh] space-y-6 overflow-y-auto pr-1">
+      <div className="max-h-[72vh] space-y-6 overflow-y-auto pr-4">
         {loadError && (
           <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
             {loadError}

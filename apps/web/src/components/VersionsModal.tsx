@@ -57,7 +57,7 @@ export function VersionsModal({
           No versions recorded yet
         </div>
       ) : (
-        <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
+        <ul className="max-h-80 space-y-2 overflow-y-auto pr-3">
           {versions.map((version, index) => (
             <li
               key={version.id}
