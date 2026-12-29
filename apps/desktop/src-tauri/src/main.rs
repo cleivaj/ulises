@@ -639,7 +639,7 @@ fn local_search(root_uri: String, query: String) -> Result<EntriesResult, String
         for child in children.flatten() {
             let path = child.path();
             let name = child.file_name().to_string_lossy().to_string();
-            if name.to_lowercase().contains(&needle) {
+            if name.to_lowercase() == needle {
                 if let Ok(entry) = entry_from_path(&path) {
                     results.push(entry);
                     if results.len() >= 200 {

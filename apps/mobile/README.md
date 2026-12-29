@@ -172,7 +172,7 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
   copy+delete), criar pasta, renomear, apagar, abrir noutra app (**Open with**),
   **Share** (ACTION_SEND/SEND_MULTIPLE) e **ZIP** (criar ZIP de seleção e
   extrair ZIP com proteção contra zip-slip).
-- **Pesquisa local recursiva** na pasta atual (debounce, até 200 resultados).
+- **Pesquisa local recursiva** na pasta atual por **nome exacto** (case-insensitive, debounce 350ms, até 200 resultados; resultados ligados à query atual).
 - **Favoritos e recentes** de pastas (localStorage).
 - **Cloud:** copiar ficheiro/pasta server-side (`POST /files/:id/copy`, partilha
   os blobs sem duplicar storage nem versões; nome auto-sufixado em conflito) e

@@ -12,7 +12,7 @@ Estado: **v0.7.0**.
   claro/escuro).
 - **Local files nativo** via comandos Tauri (`invoke`):
   - raízes **Home** e **Computer** (sem pedir permissões SAF);
-  - listar/criar/renomear/apagar/copiar/mover/pesquisar;
+  - listar/criar/renomear/apagar/copiar/mover/pesquisar (nome exacto case-insensitive);
   - ZIP criar/extrair;
   - abrir ficheiros com a app predefinida do sistema;
   - uploads/downloads **em streaming** para/do R2 (parts multipart via reqwest),

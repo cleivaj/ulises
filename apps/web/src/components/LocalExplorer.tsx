@@ -135,6 +135,7 @@ export function LocalExplorer({
   const [zipInitialName, setZipInitialName] = useState("archive.zip");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<LocalEntry[]>([]);
+  const [searchResultsFor, setSearchResultsFor] = useState("");
   const [searchLoading, setSearchLoading] = useState(false);
   const [favorites, setFavorites] = useState<LocalPlace[]>([]);
   const [recents, setRecents] = useState<LocalPlace[]>([]);
@@ -143,8 +144,15 @@ export function LocalExplorer({
   const available = isLocalFilesAvailable();
   const current = crumbs[crumbs.length - 1] ?? null;
   const currentUri = current?.uri ?? null;
-  const searchActive = searchQuery.trim().length >= 2;
-  const displayEntries = searchActive ? searchResults : entries;
+  const trimmedSearch = searchQuery.trim();
+  const searchActive = trimmedSearch.length >= 2;
+  const searchResultsReady = searchActive && searchResultsFor === trimmedSearch;
+  const displayEntries = searchActive
+    ? searchResultsReady
+      ? searchResults
+      : []
+    : entries;
+  const searchPending = searchActive && (searchLoading || !searchResultsReady);
 
   useEffect(() => {
     try {
@@ -187,6 +195,7 @@ export function LocalExplorer({
       setError(null);
       setSearchQuery("");
       setSearchResults([]);
+      setSearchResultsFor("");
       setSearchLoading(false);
       try {
         const list = await localFiles.list(uri);
@@ -255,6 +264,7 @@ export function LocalExplorer({
         setSelected(new Set());
         setSearchQuery("");
         setSearchResults([]);
+        setSearchResultsFor("");
         if (openSingleRoot && list.length === 1) {
           const root = list[0];
           const children = await localFiles.list(root.uri);
@@ -392,21 +402,33 @@ export function LocalExplorer({
     return () => window.removeEventListener("ulises-local-files-changed", onLocalChanged);
   }, [currentUri, crumbs, loadDirectory, loadStorage]);
 
-  // Pesquisa recursiva na pasta atual (debounce 350 ms).
+  // Pesquisa recursiva na pasta atual (coincidência exacta do nome, sem
+  // distinção de maiúsculas; debounce 350 ms). Os resultados estão ligados à
+  // query que os produziu para nunca mostrar resultados antigos com uma query nova.
   useEffect(() => {
     const query = searchQuery.trim();
     if (!currentUri || query.length < 2) {
       setSearchResults([]);
+      setSearchResultsFor("");
       setSearchLoading(false);
       return;
     }
     let cancelled = false;
+    setSearchResults([]);
+    setSearchResultsFor("");
     setSearchLoading(true);
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
           const results = await localFiles.search(currentUri, query);
-          if (!cancelled) setSearchResults(results);
+          const needle = query.toLowerCase();
+          const exact = results.filter(
+            (entry) => entry.name.toLowerCase() === needle,
+          );
+          if (!cancelled) {
+            setSearchResults(exact);
+            setSearchResultsFor(query);
+          }
         } catch (err) {
           if (!cancelled) setError(getErrorMessage(err));
         } finally {
@@ -640,7 +662,7 @@ export function LocalExplorer({
       ? "All files access needed"
       : current
         ? searchActive
-          ? searchLoading
+          ? searchPending
             ? "Searching…"
             : `${displayEntries.length} ${displayEntries.length === 1 ? "match" : "matches"} for “${searchQuery.trim()}”`
           : `${entries.length} ${entries.length === 1 ? "item" : "items"} on this device`
@@ -802,7 +824,7 @@ export function LocalExplorer({
             <Search className="h-7 w-7 text-slate-400" />
           </div>
           <h2 className="mt-4 text-base font-semibold text-slate-800">
-            {searchLoading ? "Searching…" : `No matches for “${searchQuery.trim()}”`}
+            {searchPending ? "Searching…" : `No matches for “${searchQuery.trim()}”`}
           </h2>
           <p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">
             Search looks recursively inside this folder and its subfolders.
@@ -1012,11 +1034,11 @@ export function LocalExplorer({
                   type="text"
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="Search this folder…"
+                  placeholder="Search exact file name…"
                   aria-label="Search local files"
                   className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
                 />
-                {searchLoading ? (
+                {searchPending ? (
                   <Loader2 className="absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-indigo-500" />
                 ) : (
                   searchQuery && (

@@ -1050,7 +1050,7 @@ public class LocalFilesPlugin extends Plugin {
                     File[] children = dir.listFiles();
                     if (children == null) continue;
                     for (File child : children) {
-                        if (safeFileName(child).toLowerCase(Locale.ROOT).contains(needle)) {
+                        if (safeFileName(child).toLowerCase(Locale.ROOT).equals(needle)) {
                             entries.put(fileToJS(child));
                             matches++;
                             if (matches >= 200) break;
