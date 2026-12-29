@@ -1,11 +1,12 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.2.0 Híbrida (Cloud +
+a **mesma** do site, sem duplicação. Estado atual: **v0.2.1 Híbrida (Cloud +
 Local)** — login, explorador Cloud, previews, versões, partilhas, lixeira,
-ficheiros locais via Storage Access Framework (SAF), transferências Local ↔ Cloud,
-safe areas Android e verificação automática de atualizações (APK sideload, sem
-Play Store).
+gestor de ficheiros locais com **All files access** (armazenamento interno + SD
+card, sem escolher pastas via SAF), transferências Local ↔ Cloud, intent filters
+para abrir pastas/ficheiros com o Ulises, safe areas Android e verificação
+automática de atualizações (APK sideload, sem Play Store).
 
 ## Build no GitHub Actions (recomendado — sem Android Studio)
 
@@ -116,21 +117,40 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
 
 - Sidebar com **My files** (Cloud) e **Local files** (só Android; na web mostra
   aviso para instalar a APK).
-- **Local files** usa o plugin nativo `LocalFiles` (SAF/`ACTION_OPEN_DOCUMENT_TREE`)
-  definido em `apps/mobile/native/android/LocalFilesPlugin.java` e injetado no
-  projeto gerado pelo `scripts/mobile/patch-android.mjs` (o `android/` é gitignored).
-  - "Add folder" / "Choose folder on device" pede uma pasta ao Android; a permissão
-    fica persistida entre arranques (só as pastas escolhidas ficam acessíveis).
-  - Navegar pastas, criar pasta, renomear, apagar (recursivo) e remover acesso.
+- **Local files** funciona como gestor de ficheiros do telemóvel usando a
+  permissão **All files access** (`MANAGE_EXTERNAL_STORAGE`, Android 11+):
+  - Sem pedir "conectar pasta" / SAF. Ao abrir a primeira vez, botão **Grant all
+    files access** abre as Definições do Android; ao ativar “Allow access to
+    manage all files” para o Ulises, a app deteta automaticamente e mostra
+    **Internal storage** + cartões SD.
+  - Navegar pastas, criar pasta, renomear, apagar (recursivo); não há permissão
+    ampla implícita — o Android mostra o toggle especial e o utilizador pode
+    revogar em qualquer altura.
   - Selecionar ficheiros com checkboxes / "Select all files" → **Upload to Cloud** →
     escolher pasta de destino no Cloud (FolderPicker) → upload em streaming
     (single PUT ou multipart, com o mesmo painel de transferências/pausa/retry).
   - No Cloud, cada ficheiro tem **Save to device** → escolher pasta local →
-    download em streaming para o SAF (nome único se já existir).
-- Plugin Java faz streaming direto `content://` → URL pré-assinado (PUT) e
-  URL → `DocumentFile` (GET), sem carregar o ficheiro inteiro em memória.
-- `patch-android.mjs` também adiciona `androidx.documentfile:documentfile:1.0.1`,
-  copia o Java e regista `LocalFilesPlugin` no `MainActivity`.
+    download em streaming para o armazenamento (nome único se já existir).
+- `LocalFilesPlugin` (Java, `apps/mobile/native/android/LocalFilesPlugin.java`)
+  injetado no projeto gerado pelo `scripts/mobile/patch-android.mjs`:
+  `java.io.File` + `FileInputStream`/`FileOutputStream`, sem DocumentFile/SAF.
+  Uploads e downloads usam `HttpURLConnection` em streaming, sem carregar o
+  ficheiro inteiro em memória.
+- `patch-android.mjs` também adiciona ao manifest:
+  - `MANAGE_EXTERNAL_STORAGE` (+ `READ/WRITE_EXTERNAL_STORAGE` antigos até API 32/29
+    e `requestLegacyExternalStorage` para Android 10);
+  - intent filters `ACTION_VIEW` para pastas (`resource/folder`, `inode/directory`,
+    `vnd.android.document/directory`, `application/x-directory`, scheme `file`/`content`),
+    para o Ulises aparecer como opção em “Abrir com” e poder ser escolhido como
+    app de ficheiros predefinida onde o Android/OEM permitir.
+  - `apps/web` lê `App.getLaunchUrl()` / `appUrlOpen` e abre a pasta/ficheiro
+    recebido no explorador Local (mapeia `file://` e
+    `ExternalStorageProvider` `content://` para caminho local).
+- **Limitação do Android:** não existe API pública para uma app de terceiros se
+  tornar o gestor de ficheiros padrão universal nem substituir o seletor do
+  sistema (DocumentsUI). O caminho prático é ativar All files access e escolher
+  Ulises em “Abrir com” (ou nas Definições do OEM que tenham “App de ficheiros
+  predefinida”).
 
 ## Próximos passos (planeado)
 

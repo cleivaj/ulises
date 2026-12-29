@@ -220,9 +220,49 @@ export function Explorer() {
   const [notice, setNotice] = useState<string | null>(null);
   const [saveTarget, setSaveTarget] = useState<FileEntryDTO | null>(null);
   const [localAvailable, setLocalAvailable] = useState(false);
+  const [pendingExternalUri, setPendingExternalUri] = useState<string | null>(null);
 
   useEffect(() => {
     setLocalAvailable(isLocalFilesAvailable());
+  }, []);
+
+  // Abrir pastas/ficheiros locais vindos de outras apps (ACTION_VIEW).
+  useEffect(() => {
+    if (nativePlatform() !== "android") return;
+    let disposed = false;
+    let removeListener: (() => void) | null = null;
+    const handleUrl = (url?: string | null) => {
+      if (!url) return;
+      if (!url.startsWith("file://") && !url.startsWith("content://")) return;
+      setSearchQuery(null);
+      setSearchInput("");
+      setSearchResults([]);
+      setSearchTotal(0);
+      setPendingExternalUri(url);
+      setView("local");
+    };
+    void (async () => {
+      try {
+        const { App } = await import("@capacitor/app");
+        const launch = await App.getLaunchUrl();
+        if (!disposed && launch?.url) handleUrl(launch.url);
+        if (disposed) return;
+        const handle = await App.addListener("appUrlOpen", (event) => handleUrl(event.url));
+        if (disposed) {
+          void handle.remove();
+          return;
+        }
+        removeListener = () => {
+          void handle.remove();
+        };
+      } catch {
+        // sem plugin App; ignora
+      }
+    })();
+    return () => {
+      disposed = true;
+      removeListener?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -1471,6 +1511,8 @@ export function Explorer() {
           <LocalExplorer
             onOpenMenu={() => setMobileNavOpen(true)}
             onUploadToCloud={uploadLocalEntries}
+            externalUri={pendingExternalUri}
+            onExternalUriHandled={() => setPendingExternalUri(null)}
           />
         ) : (
           <>

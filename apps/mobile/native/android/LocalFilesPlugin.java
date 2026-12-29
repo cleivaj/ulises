@@ -1,20 +1,28 @@
 package com.ulises.app;
 
-import android.app.Activity;
-import android.content.ContentResolver;
+import android.Manifest;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
-import androidx.activity.result.ActivityResult;
-import androidx.documentfile.provider.DocumentFile;
+import android.os.Build;
+import android.os.Environment;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
+import android.provider.DocumentsContract;
+import android.provider.Settings;
+import android.webkit.MimeTypeMap;
+import androidx.core.app.ActivityCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -23,75 +31,124 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 /**
- * Acesso a ficheiros locais via Storage Access Framework (SAF).
+ * Gestor de ficheiros locais com acesso total ("All files access").
  *
- * O utilizador escolhe uma ou mais pastas no seletor do Android; a app guarda
- * a permissão persistente (takePersistableUriPermission) e passa a poder
- * listar/gerir apenas essas árvores. Uploads para o Cloud e downloads para o
- * dispositivo são feitos em streaming (nunca carregam o ficheiro inteiro em
- * memória).
+ * Usa MANAGE_EXTERNAL_STORAGE (Android 11+) para listar automaticamente o
+ * armazenamento interno e cartões SD, sem pedir pastas via SAF. As operações
+ * são feitas em java.io.File e os uploads/downloads em streaming.
  */
 @CapacitorPlugin(name = "LocalFiles")
 public class LocalFilesPlugin extends Plugin {
 
-    private static final String PREFS = "ulises_local_files";
-    private static final String KEY_ROOTS = "roots";
     private static final int BUFFER_SIZE = 64 * 1024;
+    private static final int LEGACY_PERMISSION_REQUEST = 55123;
 
-    private SharedPreferences prefs;
-
-    @Override
-    public void load() {
-        prefs = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    private static boolean isFileUri(String uriString) {
+        return uriString != null && (uriString.startsWith("file://") || uriString.startsWith("/"));
     }
 
-    private ContentResolver resolver() {
-        return getContext().getContentResolver();
-    }
-
-    private DocumentFile docFromUri(String uriString) {
+    private static File fileFromUri(String uriString) {
         if (uriString == null) return null;
-        try {
-            return DocumentFile.fromTreeUri(getContext(), Uri.parse(uriString));
-        } catch (Exception e) {
-            return null;
+        if (uriString.startsWith("file://")) {
+            Uri uri = Uri.parse(uriString);
+            String path = uri.getPath();
+            return path != null ? new File(path) : null;
         }
+        if (uriString.startsWith("/")) return new File(uriString);
+        return null;
     }
 
-    private static String safeName(DocumentFile file) {
+    private static void runAsync(Runnable task) {
+        new Thread(task, "UlisesLocalFiles").start();
+    }
+
+    private static String safeFileName(File file) {
         String name = file.getName();
-        return name == null || name.trim().isEmpty() ? "Unnamed" : name;
+        return name == null || name.isEmpty() ? file.getAbsolutePath() : name;
     }
 
-    private static JSObject entryToJS(DocumentFile file) {
+    private static String mimeTypeFor(File file) {
+        if (file.isDirectory()) return "vnd.android.document/directory";
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        if (dot >= 0 && dot < name.length() - 1) {
+            String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
+            String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (type != null) return type;
+        }
+        return "application/octet-stream";
+    }
+
+    private static JSObject fileToJS(File file) {
         JSObject obj = new JSObject();
-        obj.put("uri", file.getUri().toString());
-        obj.put("name", safeName(file));
+        obj.put("uri", Uri.fromFile(file).toString());
+        obj.put("name", safeFileName(file));
         boolean isDir = file.isDirectory();
         obj.put("isDirectory", isDir);
         obj.put("size", isDir ? 0L : Math.max(0L, file.length()));
         obj.put("lastModified", Math.max(0L, file.lastModified()));
-        String type = file.getType();
-        obj.put("mimeType", type != null ? type : "application/octet-stream");
+        obj.put("mimeType", mimeTypeFor(file));
         return obj;
     }
 
-    private void runAsync(Runnable task) {
-        new Thread(task, "UlisesLocalFiles").start();
+    private boolean hasAllFilesAccess() {
+        Context context = getContext();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Environment.isExternalStorageManager();
+        }
+        return (
+            context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED &&
+            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        );
     }
 
-    private Set<String> storedRoots() {
-        Set<String> stored = prefs.getStringSet(KEY_ROOTS, Collections.emptySet());
-        return new HashSet<>(stored != null ? stored : Collections.emptySet());
+    @PluginMethod
+    public void getAllFilesAccess(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("granted", hasAllFilesAccess());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void requestAllFilesAccess(PluginCall call) {
+        getBridge()
+            .executeOnMainThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Intent intent = new Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + getContext().getPackageName())
+                        );
+                        try {
+                            getActivity().startActivity(intent);
+                        } catch (ActivityNotFoundException e) {
+                            getActivity()
+                                .startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                        }
+                    } else {
+                        ActivityCompat.requestPermissions(
+                            getActivity(),
+                            new String[] {
+                                Manifest.permission.READ_EXTERNAL_STORAGE,
+                                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                            },
+                            LEGACY_PERMISSION_REQUEST
+                        );
+                    }
+                    JSObject result = new JSObject();
+                    result.put("granted", hasAllFilesAccess());
+                    call.resolve(result);
+                } catch (Exception e) {
+                    call.reject("Could not open file access settings: " + e.getMessage());
+                }
+            });
     }
 
     @PluginMethod
@@ -99,123 +156,55 @@ public class LocalFilesPlugin extends Plugin {
         runAsync(() -> {
             try {
                 List<JSObject> roots = new ArrayList<>();
-                for (String raw : storedRoots()) {
-                    Uri uri = Uri.parse(raw);
-                    DocumentFile doc = DocumentFile.fromTreeUri(getContext(), uri);
-                    if (doc == null || !doc.exists()) continue;
-                    JSObject root = new JSObject();
-                    root.put("uri", raw);
-                    root.put("name", safeName(doc));
-                    roots.add(root);
+                if (!hasAllFilesAccess()) {
+                    JSArray empty = new JSArray();
+                    JSObject result = new JSObject();
+                    result.put("roots", empty);
+                    call.resolve(result);
+                    return;
                 }
-                roots.sort(
-                    Comparator.comparing(
-                        (JSObject root) ->
-                            String.valueOf(root.optString("name")).toLowerCase(Locale.ROOT)
-                    )
-                );
+
+                StorageManager storageManager =
+                    (StorageManager) getContext().getSystemService(Context.STORAGE_SERVICE);
+                if (storageManager != null) {
+                    for (StorageVolume volume : storageManager.getStorageVolumes()) {
+                        if (!Environment.MEDIA_MOUNTED.equals(volume.getState())) continue;
+                        File dir = null;
+                        if (volume.isPrimary()) {
+                            dir = Environment.getExternalStorageDirectory();
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            dir = volume.getDirectory();
+                        }
+                        if (dir == null) {
+                            String uuid = volume.getUuid();
+                            if (uuid != null) dir = new File("/storage/" + uuid);
+                        }
+                        if (dir == null || !dir.exists() || !dir.isDirectory()) continue;
+                        JSObject root = new JSObject();
+                        root.put("uri", Uri.fromFile(dir).toString());
+                        String label = volume.isPrimary()
+                            ? "Internal storage"
+                            : volume.getDescription(getContext());
+                        root.put("name", label != null && !label.trim().isEmpty() ? label : "Storage");
+                        roots.add(root);
+                    }
+                }
+                if (roots.isEmpty()) {
+                    File primary = Environment.getExternalStorageDirectory();
+                    if (primary.exists()) {
+                        JSObject root = new JSObject();
+                        root.put("uri", Uri.fromFile(primary).toString());
+                        root.put("name", "Internal storage");
+                        roots.add(root);
+                    }
+                }
                 JSArray array = new JSArray();
                 for (JSObject root : roots) array.put(root);
                 JSObject result = new JSObject();
                 result.put("roots", array);
                 call.resolve(result);
             } catch (Exception e) {
-                call.reject("Could not list local folders: " + e.getMessage());
-            }
-        });
-    }
-
-    @PluginMethod
-    public void addRoot(PluginCall call) {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION |
-            Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
-            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-        );
-        startActivityForResult(call, intent, "handleTreeResult");
-    }
-
-    @ActivityCallback
-    private void handleTreeResult(PluginCall call, ActivityResult result) {
-        if (call == null) return;
-        if (
-            result.getResultCode() != Activity.RESULT_OK ||
-            result.getData() == null ||
-            result.getData().getData() == null
-        ) {
-            // Cancelado pelo utilizador: resolve null (não é erro na UI).
-            call.resolve();
-            return;
-        }
-        Intent data = result.getData();
-        Uri uri = data.getData();
-        int takeFlags =
-            data.getFlags() &
-            (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        if ((takeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
-            takeFlags |= Intent.FLAG_GRANT_READ_URI_PERMISSION;
-        }
-        final int persistFlags = takeFlags;
-        runAsync(() -> {
-            try {
-                resolver().takePersistableUriPermission(uri, persistFlags);
-                String raw = uri.toString();
-                Set<String> roots = storedRoots();
-                roots.add(raw);
-                prefs.edit().putStringSet(KEY_ROOTS, roots).apply();
-                DocumentFile doc = DocumentFile.fromTreeUri(getContext(), uri);
-                JSObject out = new JSObject();
-                out.put("uri", raw);
-                out.put("name", doc != null ? safeName(doc) : "Local folder");
-                call.resolve(out);
-            } catch (SecurityException e) {
-                call.reject("Could not keep access to that folder");
-            } catch (Exception e) {
-                call.reject("Could not add folder: " + e.getMessage());
-            }
-        });
-    }
-
-    @PluginMethod
-    public void removeRoot(PluginCall call) {
-        String raw = call.getString("uri");
-        if (raw == null || raw.trim().isEmpty()) {
-            call.reject("uri is required");
-            return;
-        }
-        runAsync(() -> {
-            try {
-                Uri uri = Uri.parse(raw);
-                try {
-                    resolver()
-                        .releasePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                        );
-                } catch (SecurityException ignored) {
-                    try {
-                        resolver()
-                            .releasePersistableUriPermission(
-                                uri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            );
-                    } catch (SecurityException ignored2) {}
-                    try {
-                        resolver()
-                            .releasePersistableUriPermission(
-                                uri,
-                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                            );
-                    } catch (SecurityException ignored3) {}
-                }
-                Set<String> roots = storedRoots();
-                roots.remove(raw);
-                prefs.edit().putStringSet(KEY_ROOTS, roots).apply();
-                call.resolve();
-            } catch (Exception e) {
-                call.reject("Could not remove folder access: " + e.getMessage());
+                call.reject("Could not list storage: " + e.getMessage());
             }
         });
     }
@@ -229,7 +218,11 @@ public class LocalFilesPlugin extends Plugin {
         }
         runAsync(() -> {
             try {
-                DocumentFile dir = docFromUri(uriString);
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File dir = fileFromUri(uriString);
                 if (dir == null || !dir.exists()) {
                     call.reject("This folder is no longer available");
                     return;
@@ -238,52 +231,73 @@ public class LocalFilesPlugin extends Plugin {
                     call.reject("Not a folder");
                     return;
                 }
-                DocumentFile[] children = dir.listFiles();
-                List<DocumentFile> sorted = new ArrayList<>(
-                    children != null ? Arrays.asList(children) : Collections.emptyList()
-                );
+                File[] children = dir.listFiles();
+                if (children == null) {
+                    call.reject("Could not read this folder");
+                    return;
+                }
+                List<File> sorted = new ArrayList<>(Arrays.asList(children));
                 sorted.sort((a, b) -> {
                     if (a.isDirectory() != b.isDirectory()) return a.isDirectory() ? -1 : 1;
-                    return safeName(a).compareToIgnoreCase(safeName(b));
+                    return safeFileName(a).compareToIgnoreCase(safeFileName(b));
                 });
                 JSArray entries = new JSArray();
-                for (DocumentFile child : sorted) {
+                for (File child : sorted) {
                     if (!child.exists()) continue;
-                    entries.put(entryToJS(child));
+                    entries.put(fileToJS(child));
                 }
                 JSObject result = new JSObject();
                 result.put("entries", entries);
                 call.resolve(result);
             } catch (SecurityException e) {
-                call.reject("Access to this folder was revoked");
+                call.reject("File access was denied");
             } catch (Exception e) {
                 call.reject("Could not read folder: " + e.getMessage());
             }
         });
     }
 
+    private static boolean validName(String name) {
+        return (
+            name != null &&
+            !name.trim().isEmpty() &&
+            !name.contains("/") &&
+            !name.contains("\\") &&
+            !name.equals(".") &&
+            !name.equals("..")
+        );
+    }
+
     @PluginMethod
     public void createFolder(PluginCall call) {
         String parentUri = call.getString("parentUri");
         String name = call.getString("name");
-        if (parentUri == null || name == null || name.trim().isEmpty()) {
-            call.reject("parentUri and name are required");
+        if (parentUri == null || !validName(name)) {
+            call.reject("parentUri and a valid name are required");
             return;
         }
         String trimmed = name.trim();
         runAsync(() -> {
             try {
-                DocumentFile parent = docFromUri(parentUri);
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File parent = fileFromUri(parentUri);
                 if (parent == null || !parent.exists() || !parent.isDirectory()) {
                     call.reject("Parent folder is not available");
                     return;
                 }
-                DocumentFile created = parent.createDirectory(trimmed);
-                if (created == null) {
+                File target = new File(parent, trimmed);
+                if (target.exists()) {
+                    call.reject("An item with that name already exists");
+                    return;
+                }
+                if (!target.mkdirs()) {
                     call.reject("Could not create folder");
                     return;
                 }
-                call.resolve(entryToJS(created));
+                call.resolve(fileToJS(target));
             } catch (Exception e) {
                 call.reject("Could not create folder: " + e.getMessage());
             }
@@ -294,42 +308,53 @@ public class LocalFilesPlugin extends Plugin {
     public void rename(PluginCall call) {
         String uriString = call.getString("uri");
         String newName = call.getString("newName");
-        if (uriString == null || newName == null || newName.trim().isEmpty()) {
-            call.reject("uri and newName are required");
+        if (uriString == null || !validName(newName)) {
+            call.reject("uri and a valid newName are required");
             return;
         }
         String trimmed = newName.trim();
         runAsync(() -> {
             try {
-                DocumentFile doc = docFromUri(uriString);
-                if (doc == null || !doc.exists()) {
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File source = fileFromUri(uriString);
+                if (source == null || !source.exists()) {
                     call.reject("Item is no longer available");
                     return;
                 }
-                if (!doc.renameTo(trimmed)) {
+                File parent = source.getParentFile();
+                if (parent == null) {
+                    call.reject("Cannot rename this item");
+                    return;
+                }
+                File target = new File(parent, trimmed);
+                if (target.exists() && !target.getCanonicalPath().equals(source.getCanonicalPath())) {
+                    call.reject("An item with that name already exists");
+                    return;
+                }
+                if (!source.renameTo(target)) {
                     call.reject("Could not rename this item");
                     return;
                 }
-                DocumentFile refreshed = docFromUri(uriString);
-                JSObject out = entryToJS(refreshed != null ? refreshed : doc);
-                out.put("name", trimmed);
-                call.resolve(out);
+                call.resolve(fileToJS(target));
             } catch (Exception e) {
                 call.reject("Could not rename: " + e.getMessage());
             }
         });
     }
 
-    private boolean deleteRecursive(DocumentFile doc) {
-        if (doc.isDirectory()) {
-            DocumentFile[] children = doc.listFiles();
+    private static boolean deleteRecursive(File file) {
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
             if (children != null) {
-                for (DocumentFile child : children) {
+                for (File child : children) {
                     if (!deleteRecursive(child)) return false;
                 }
             }
         }
-        return doc.delete();
+        return file.delete();
     }
 
     @PluginMethod
@@ -341,12 +366,16 @@ public class LocalFilesPlugin extends Plugin {
         }
         runAsync(() -> {
             try {
-                DocumentFile doc = docFromUri(uriString);
-                if (doc == null || !doc.exists()) {
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File file = fileFromUri(uriString);
+                if (file == null || !file.exists()) {
                     call.resolve();
                     return;
                 }
-                if (!deleteRecursive(doc)) {
+                if (!deleteRecursive(file)) {
                     call.reject("Could not delete this item");
                     return;
                 }
@@ -379,7 +408,7 @@ public class LocalFilesPlugin extends Plugin {
     }
 
     /**
-     * Envia um intervalo [offset, offset+length) de um content:// URI para o
+     * Envia um intervalo [offset, offset+length) de um ficheiro local para o
      * URL pré-assinado do storage (PUT), em streaming. length < 0 = até EOF.
      */
     @PluginMethod
@@ -399,6 +428,10 @@ public class LocalFilesPlugin extends Plugin {
         runAsync(() -> {
             HttpURLConnection conn = null;
             try {
+                File local = fileFromUri(uriString);
+                if (local == null || !local.isFile()) {
+                    throw new IOException("Local file not found");
+                }
                 URL url = new URL(urlString);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("PUT");
@@ -407,7 +440,7 @@ public class LocalFilesPlugin extends Plugin {
                 conn.setReadTimeout(180_000);
                 conn.setRequestProperty("User-Agent", "Ulises-Android");
                 if (headers != null) {
-                    Iterator<String> keys = headers.keys();
+                    java.util.Iterator<String> keys = headers.keys();
                     while (keys.hasNext()) {
                         String key = keys.next();
                         if (key == null || key.equalsIgnoreCase("Content-Length")) continue;
@@ -418,9 +451,7 @@ public class LocalFilesPlugin extends Plugin {
                 if (length >= 0) conn.setFixedLengthStreamingMode(length);
                 else conn.setChunkedStreamingMode(BUFFER_SIZE);
 
-                InputStream rawIn = resolver().openInputStream(Uri.parse(uriString));
-                if (rawIn == null) throw new IOException("Could not open local file");
-                try (InputStream in = rawIn) {
+                try (InputStream in = new FileInputStream(local)) {
                     skipFully(in, offset);
                     try (OutputStream out = conn.getOutputStream()) {
                         byte[] buffer = new byte[BUFFER_SIZE];
@@ -461,36 +492,72 @@ public class LocalFilesPlugin extends Plugin {
         });
     }
 
-    private static String uniqueChildName(DocumentFile parent, String desired) {
-        Set<String> existing = new HashSet<>();
-        DocumentFile[] children = parent.listFiles();
-        if (children != null) {
-            for (DocumentFile child : children) {
-                String name = child.getName();
-                if (name != null) existing.add(name.toLowerCase(Locale.ROOT));
-            }
-        }
-        if (!existing.contains(desired.toLowerCase(Locale.ROOT))) return desired;
-        int dot = desired.lastIndexOf('.');
-        String base = dot > 0 ? desired.substring(0, dot) : desired;
-        String ext = dot > 0 ? desired.substring(dot) : "";
+    private static File uniqueFile(File parent, String desired) {
+        String safe = desired.replace('/', '_').replace('\\', '_');
+        File candidate = new File(parent, safe);
+        if (!candidate.exists()) return candidate;
+        int dot = safe.lastIndexOf('.');
+        String base = dot > 0 ? safe.substring(0, dot) : safe;
+        String ext = dot > 0 ? safe.substring(dot) : "";
         for (int i = 1; i < 1000; i++) {
-            String candidate = base + " (" + i + ")" + ext;
-            if (!existing.contains(candidate.toLowerCase(Locale.ROOT))) return candidate;
+            candidate = new File(parent, base + " (" + i + ")" + ext);
+            if (!candidate.exists()) return candidate;
         }
-        return base + " (" + System.currentTimeMillis() + ")" + ext;
+        return new File(parent, base + " (" + System.currentTimeMillis() + ")" + ext);
+    }
+
+    private static void streamUrlToFile(String urlString, JSObject headers, File destination)
+        throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlString);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(30_000);
+            conn.setReadTimeout(180_000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "Ulises-Android");
+            if (headers != null) {
+                java.util.Iterator<String> keys = headers.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    String value = headers.optString(key, null);
+                    if (key != null && value != null) conn.setRequestProperty(key, value);
+                }
+            }
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) {
+                String body = readErrorBody(conn);
+                throw new IOException(
+                    "Download failed (HTTP " +
+                    status +
+                    ")" +
+                    (body.isEmpty() ? "" : ": " + body)
+                );
+            }
+            try (
+                InputStream in = conn.getInputStream();
+                OutputStream out = new FileOutputStream(destination)
+            ) {
+                byte[] buffer = new byte[BUFFER_SIZE];
+                int read;
+                while ((read = in.read(buffer)) >= 0) out.write(buffer, 0, read);
+                out.flush();
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     /**
      * Descarrega um URL (ex.: GET pré-assinado do R2) diretamente para um
-     * ficheiro novo dentro da pasta SAF escolhida, em streaming.
+     * ficheiro novo dentro da pasta local escolhida, em streaming.
      */
     @PluginMethod
     public void downloadToFolder(PluginCall call) {
         String urlString = call.getString("url");
         String parentUri = call.getString("parentUri");
         String name = call.getString("name");
-        String mimeType = call.getString("mimeType");
         JSObject headers = call.getObject("headers");
         if (urlString == null || parentUri == null) {
             call.reject("url and parentUri are required");
@@ -498,68 +565,26 @@ public class LocalFilesPlugin extends Plugin {
         }
         String desiredName =
             name != null && !name.trim().isEmpty() ? name.trim() : "download";
-        String finalMime =
-            mimeType != null && mimeType.contains("/")
-                ? mimeType
-                : "application/octet-stream";
 
         runAsync(() -> {
-            DocumentFile created = null;
-            HttpURLConnection conn = null;
+            File created = null;
             try {
-                DocumentFile parent = docFromUri(parentUri);
+                if (!hasAllFilesAccess()) {
+                    call.reject("File access permission is not granted");
+                    return;
+                }
+                File parent = fileFromUri(parentUri);
                 if (parent == null || !parent.exists() || !parent.isDirectory()) {
                     call.reject("Destination folder is not available");
                     return;
                 }
-                String uniqueName = uniqueChildName(parent, desiredName);
-                created = parent.createFile(finalMime, uniqueName);
-                if (created == null) {
+                created = uniqueFile(parent, desiredName);
+                if (!created.createNewFile()) {
                     call.reject("Could not create the destination file");
                     return;
                 }
-
-                URL url = new URL(urlString);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(30_000);
-                conn.setReadTimeout(180_000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", "Ulises-Android");
-                if (headers != null) {
-                    Iterator<String> keys = headers.keys();
-                    while (keys.hasNext()) {
-                        String key = keys.next();
-                        String value = headers.optString(key, null);
-                        if (key != null && value != null) conn.setRequestProperty(key, value);
-                    }
-                }
-                int status = conn.getResponseCode();
-                if (status < 200 || status >= 300) {
-                    String body = readErrorBody(conn);
-                    throw new IOException(
-                        "Download failed (HTTP " +
-                        status +
-                        ")" +
-                        (body.isEmpty() ? "" : ": " + body)
-                    );
-                }
-
-                InputStream rawIn = conn.getInputStream();
-                OutputStream rawOut = resolver().openOutputStream(created.getUri(), "w");
-                if (rawIn == null || rawOut == null) {
-                    throw new IOException("Could not open destination file");
-                }
-                try (
-                    InputStream in = rawIn;
-                    OutputStream out = rawOut
-                ) {
-                    byte[] buffer = new byte[BUFFER_SIZE];
-                    int read;
-                    while ((read = in.read(buffer)) >= 0) out.write(buffer, 0, read);
-                    out.flush();
-                }
-                call.resolve(entryToJS(created));
+                streamUrlToFile(urlString, headers, created);
+                call.resolve(fileToJS(created));
             } catch (Exception e) {
                 if (created != null) {
                     try {
@@ -567,8 +592,68 @@ public class LocalFilesPlugin extends Plugin {
                     } catch (Exception ignored) {}
                 }
                 call.reject("Could not save file to device: " + e.getMessage());
-            } finally {
-                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    /**
+     * Resolve um URI externo (ACTION_VIEW de outra app) para um caminho local
+     * quando possível (file:// ou ExternalStorageProvider), para abrir a pasta
+     * no explorador Local.
+     */
+    @PluginMethod
+    public void resolveExternalPath(PluginCall call) {
+        String raw = call.getString("uri");
+        runAsync(() -> {
+            JSObject result = new JSObject();
+            result.put("exists", false);
+            result.put("isDirectory", false);
+            try {
+                if (raw == null) {
+                    call.resolve(result);
+                    return;
+                }
+                Uri uri = Uri.parse(raw);
+                String scheme = uri.getScheme();
+                String path = null;
+                if ("file".equalsIgnoreCase(scheme)) {
+                    path = uri.getPath();
+                } else if ("content".equalsIgnoreCase(scheme)) {
+                    String authority = uri.getAuthority();
+                    if (
+                        authority != null && authority.equals("com.android.externalstorage.documents")
+                    ) {
+                        String docId = null;
+                        try {
+                            docId = DocumentsContract.getDocumentId(uri);
+                        } catch (Exception ignored) {}
+                        if (docId == null) {
+                            try {
+                                docId = DocumentsContract.getTreeDocumentId(uri);
+                            } catch (Exception ignored) {}
+                        }
+                        if (docId != null) {
+                            int colon = docId.indexOf(':');
+                            String volume = colon >= 0 ? docId.substring(0, colon) : "primary";
+                            String rel = colon >= 0 ? docId.substring(colon + 1) : docId;
+                            String root = "primary".equalsIgnoreCase(volume)
+                                ? Environment.getExternalStorageDirectory().getAbsolutePath()
+                                : "/storage/" + volume;
+                            path = rel.isEmpty()
+                                ? root
+                                : new File(root, rel).getAbsolutePath();
+                        }
+                    }
+                }
+                if (path != null) {
+                    File file = new File(path);
+                    result.put("path", file.getAbsolutePath());
+                    result.put("exists", file.exists());
+                    result.put("isDirectory", file.isDirectory());
+                }
+                call.resolve(result);
+            } catch (Exception e) {
+                call.resolve(result);
             }
         });
     }

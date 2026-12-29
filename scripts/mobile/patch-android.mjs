@@ -91,18 +91,9 @@ $1buildTypes {`,
   );
 }
 
-// androidx.documentfile (DocumentFile/SAF) para o plugin LocalFiles
-if (!gradle.includes("androidx.documentfile:documentfile")) {
-  const depAnchor = "implementation project(':capacitor-android')";
-  if (!gradle.includes(depAnchor)) {
-    console.warn("patch-android: âncora de dependencies não encontrada; documentfile não adicionado");
-  } else {
-    gradle = gradle.replace(
-      depAnchor,
-      `${depAnchor}\n    implementation "androidx.documentfile:documentfile:1.0.1"`,
-    );
-  }
-}
+// Limpeza: versões anteriores adicionavam DocumentFile (SAF); agora o plugin
+// usa java.io.File + MANAGE_EXTERNAL_STORAGE.
+gradle = gradle.replace(/\n\s*implementation "androidx\.documentfile:documentfile:[^"]*"/g, "");
 writeFileSync(gradlePath, gradle);
 
 // Plugin nativo LocalFiles (SAF) — copiado para o projeto gerado.
@@ -135,6 +126,58 @@ if (existsSync(mainActivityPath)) {
   console.warn(`patch-android: MainActivity não encontrado em ${mainActivityPath}`);
 }
 
+// Manifest: permissão All files access + intent filters para abrir pastas/ficheiros.
+const manifestPath = resolve(ANDROID_DIR, "app/src/main/AndroidManifest.xml");
+if (existsSync(manifestPath)) {
+  let manifest = readFileSync(manifestPath, "utf8");
+  if (!manifest.includes("xmlns:tools=")) {
+    manifest = manifest.replace(
+      '<manifest xmlns:android="http://schemas.android.com/apk/res/android"',
+      '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n    xmlns:tools="http://schemas.android.com/tools"',
+    );
+  }
+  if (!manifest.includes("requestLegacyExternalStorage")) {
+    manifest = manifest.replace(
+      "<application",
+      '<application\n        android:requestLegacyExternalStorage="true"',
+    );
+  }
+  if (!manifest.includes("MANAGE_EXTERNAL_STORAGE")) {
+    manifest = manifest.replace(
+      "</manifest>",
+      `    <!-- ULISES_ALL_FILES_ACCESS -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+</manifest>`,
+    );
+  }
+  if (!manifest.includes("ULISES_FILE_MANAGER_INTENTS")) {
+    const filters = `            <!-- ULISES_FILE_MANAGER_INTENTS -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="resource/folder" />
+                <data android:mimeType="inode/directory" />
+                <data android:mimeType="vnd.android.document/directory" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/x-directory" />
+            </intent-filter>
+        </activity>`;
+    manifest = manifest.replace("        </activity>", filters);
+  }
+  writeFileSync(manifestPath, manifest);
+} else {
+  console.warn(`patch-android: AndroidManifest.xml não encontrado em ${manifestPath}`);
+}
+
 console.log(
-  `patch-android: aplicado (versão ${version}, versionCode ${code}) + plugin LocalFiles`,
+  `patch-android: aplicado (versão ${version}, versionCode ${code}) + plugin LocalFiles (All files access)`,
 );

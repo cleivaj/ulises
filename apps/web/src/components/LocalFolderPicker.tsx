@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Folder, FolderPlus, HardDrive, Loader2 } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, HardDrive, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { LocalEntry, LocalRoot } from "@/lib/localFiles";
 import { localFiles } from "@/lib/localFiles";
@@ -29,7 +29,8 @@ export function LocalFolderPicker({
   const [folders, setFolders] = useState<LocalEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [accessGranted, setAccessGranted] = useState<boolean | null>(null);
+  const [requesting, setRequesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const current = crumbs[crumbs.length - 1] ?? null;
@@ -54,6 +55,12 @@ export function LocalFolderPicker({
     setCrumbs([]);
     setFolders([]);
     try {
+      const granted = await localFiles.getAllFilesAccess();
+      setAccessGranted(granted);
+      if (!granted) {
+        setRoots([]);
+        return;
+      }
       const list = await localFiles.listRoots();
       setRoots(list);
       if (list.length === 1) {
@@ -72,24 +79,35 @@ export function LocalFolderPicker({
   useEffect(() => {
     if (!open) return;
     setBusy(false);
-    setAdding(false);
+    setRequesting(false);
     setError(null);
     void loadRoots();
   }, [open, loadRoots]);
 
-  const handleAddRoot = async () => {
-    setAdding(true);
+  // Ao voltar das Definições do Android, revalida o acesso.
+  useEffect(() => {
+    if (!open || accessGranted !== false) return;
+    const onFocus = () => void loadRoots();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void loadRoots();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [open, accessGranted, loadRoots]);
+
+  const requestAccess = async () => {
+    setRequesting(true);
     setError(null);
     try {
-      const added = await localFiles.addRoot();
-      if (!added) return;
-      const list = await localFiles.listRoots();
-      setRoots(list);
-      await loadFolders(added.uri, [{ uri: added.uri, name: added.name }]);
+      await localFiles.requestAllFilesAccess();
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
-      setAdding(false);
+      setRequesting(false);
     }
   };
 
@@ -155,23 +173,27 @@ export function LocalFolderPicker({
           <div className="flex h-full items-center justify-center text-sm text-slate-400">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading folders…
           </div>
-        ) : roots.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-slate-400">
+        ) : accessGranted === false ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-slate-500">
             <HardDrive className="h-6 w-6 text-slate-300" />
-            <p>No local folder connected yet.</p>
+            <p>All files access is needed to save into device folders.</p>
             <button
               type="button"
-              onClick={() => void handleAddRoot()}
-              disabled={adding}
+              onClick={() => void requestAccess()}
+              disabled={requesting}
               className={btnSecondary}
             >
-              {adding ? (
+              {requesting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <FolderPlus className="h-4 w-4" />
+                <FolderOpen className="h-4 w-4" />
               )}
-              Choose folder on device
+              Grant all files access
             </button>
+          </div>
+        ) : roots.length === 0 ? (
+          <div className="flex h-full items-center justify-center text-sm text-slate-400">
+            No storage available
           </div>
         ) : crumbs.length === 0 ? (
           <ul className="space-y-0.5">
@@ -183,11 +205,7 @@ export function LocalFolderPicker({
                   onClick={() => void loadFolders(root.uri, [{ uri: root.uri, name: root.name }])}
                   className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-slate-700 transition hover:bg-white hover:shadow-sm"
                 >
-                  <Folder
-                    className="h-4.5 w-4.5 shrink-0 text-amber-500"
-                    fill="currentColor"
-                    fillOpacity={0.16}
-                  />
+                  <HardDrive className="h-4.5 w-4.5 shrink-0 text-amber-500" />
                   <span className="truncate">{root.name}</span>
                 </button>
               </li>
@@ -228,34 +246,19 @@ export function LocalFolderPicker({
 
       {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="mt-4 flex items-center justify-end gap-2">
+        <button type="button" onClick={onClose} disabled={busy} className={btnSecondary}>
+          Cancel
+        </button>
         <button
           type="button"
-          onClick={() => void handleAddRoot()}
-          disabled={adding || busy}
-          className={`${btnSecondary} px-3 py-1.5 text-xs`}
+          onClick={() => void confirm()}
+          disabled={!current || busy || loading}
+          className={btnPrimary}
         >
-          {adding ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <FolderPlus className="h-3.5 w-3.5" />
-          )}
-          Add folder
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          Save here
         </button>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={onClose} disabled={busy} className={btnSecondary}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => void confirm()}
-            disabled={!current || busy || loading}
-            className={btnPrimary}
-          >
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            Save here
-          </button>
-        </div>
       </div>
     </Modal>
   );

@@ -209,12 +209,16 @@ abrem no browser do sistema (`@capacitor/browser`); ZIPs/blobs na app são grava
 na cache e abertos na share sheet (`@capacitor/filesystem` + `@capacitor/share`).
 As safe areas Android são tratadas pelo plugin core `SystemBars` (`insetsHandling:
 "css"` + variáveis `--safe-top/--safe-bottom` em `globals.css`). O service worker
-PWA fica desligado dentro da app nativa. A APK v0.2 é **Híbrida (Cloud + Local)**:
+PWA fica desligado dentro da app nativa. A APK v0.2.1 é **Híbrida (Cloud + Local)**:
 o plugin nativo `LocalFiles` (`apps/mobile/native/android/LocalFilesPlugin.java`,
-copiado/registado pelo `patch-android.mjs`) usa o Storage Access Framework para
-gerir pastas locais (criar/renomear/apagar), fazer upload Local → Cloud em
-streaming e **Save to device** Cloud → Local. O utilizador escolhe as pastas a
-que dá acesso; não são pedidas permissões amplas de armazenamento.
+copiado/registado pelo `patch-android.mjs`) usa **All files access**
+(`MANAGE_EXTERNAL_STORAGE`) para listar automaticamente armazenamento interno e
+cartões SD, gerir ficheiros locais (criar/renomear/apagar), fazer upload
+Local → Cloud em streaming e **Save to device** Cloud → Local. O
+`patch-android.mjs` também adiciona intent filters `ACTION_VIEW` para pastas e
+ficheiros para o Ulises aparecer em “Abrir com” (o Android não permite forçar
+uma app de terceiros como gestor de ficheiros universal/substituir o DocumentsUI;
+o utilizador ativa “All files access” nas Definições).
 
 ## Troubleshooting
 

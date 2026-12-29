@@ -15,10 +15,16 @@ export interface LocalEntry {
   mimeType: string | null;
 }
 
+export interface ResolvedExternalPath {
+  path: string | null;
+  exists: boolean;
+  isDirectory: boolean;
+}
+
 interface NativeLocalFilesPlugin {
+  getAllFilesAccess(): Promise<{ granted: boolean }>;
+  requestAllFilesAccess(): Promise<{ granted: boolean }>;
   listRoots(): Promise<{ roots: LocalRoot[] }>;
-  addRoot(): Promise<LocalRoot>;
-  removeRoot(options: { uri: string }): Promise<void>;
   list(options: { uri: string }): Promise<{ entries: LocalEntry[] }>;
   createFolder(options: { parentUri: string; name: string }): Promise<LocalEntry>;
   rename(options: { uri: string; newName: string }): Promise<LocalEntry>;
@@ -37,11 +43,14 @@ interface NativeLocalFilesPlugin {
     name: string;
     mimeType?: string | null;
   }): Promise<LocalEntry>;
+  resolveExternalPath(options: {
+    uri: string;
+  }): Promise<Partial<ResolvedExternalPath>>;
 }
 
 const NativeLocalFiles = registerPlugin<NativeLocalFilesPlugin>("LocalFiles");
 
-/** O plugin LocalFiles só existe no Android (SAF). */
+/** O plugin LocalFiles só existe no Android (gestor de ficheiros com All files access). */
 export function isLocalFilesAvailable(): boolean {
   return nativePlatform() === "android";
 }
@@ -63,28 +72,58 @@ function normalizeEntry(entry: Partial<LocalEntry>): LocalEntry {
   };
 }
 
+/** Converte `file:///storage/...` (percent-encoded) num caminho absoluto. */
+export function pathFromFileUri(uri: string): string | null {
+  if (!uri.startsWith("file://")) return null;
+  try {
+    const path = decodeURIComponent(uri.slice("file://".length));
+    return path.startsWith("/") ? path : `/${path}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Converte um caminho absoluto num `file://` compatível com Uri.fromFile. */
+export function fileUriFromPath(path: string): string {
+  const encoded = path
+    .split("/")
+    .map((part, index) => (index === 0 ? "" : encodeURIComponent(part)))
+    .join("/");
+  return `file://${encoded}`;
+}
+
 export const localFiles = {
   available: isLocalFilesAvailable,
+
+  async getAllFilesAccess(): Promise<boolean> {
+    requireAvailable();
+    const result = await NativeLocalFiles.getAllFilesAccess();
+    return Boolean(result.granted);
+  },
+
+  async requestAllFilesAccess(): Promise<boolean> {
+    requireAvailable();
+    const result = await NativeLocalFiles.requestAllFilesAccess();
+    return Boolean(result.granted);
+  },
+
+  async resolveExternalPath(uri: string): Promise<ResolvedExternalPath> {
+    requireAvailable();
+    const result = await NativeLocalFiles.resolveExternalPath({ uri });
+    return {
+      path: result.path ? String(result.path) : null,
+      exists: Boolean(result.exists),
+      isDirectory: Boolean(result.isDirectory),
+    };
+  },
 
   async listRoots(): Promise<LocalRoot[]> {
     requireAvailable();
     const result = await NativeLocalFiles.listRoots();
     return (result.roots ?? []).map((root) => ({
       uri: String(root.uri),
-      name: String(root.name || "Local folder"),
+      name: String(root.name || "Storage"),
     }));
-  },
-
-  async addRoot(): Promise<LocalRoot | null> {
-    requireAvailable();
-    const result = await NativeLocalFiles.addRoot();
-    if (!result || !result.uri) return null;
-    return { uri: String(result.uri), name: String(result.name || "Local folder") };
-  },
-
-  async removeRoot(uri: string): Promise<void> {
-    requireAvailable();
-    await NativeLocalFiles.removeRoot({ uri });
   },
 
   async list(uri: string): Promise<LocalEntry[]> {
