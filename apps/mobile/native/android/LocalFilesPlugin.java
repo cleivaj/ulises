@@ -10,11 +10,16 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.DocumentsContract;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.pdf.PdfRenderer;
 import android.provider.Settings;
+import android.util.Base64;
 import android.webkit.MimeTypeMap;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.FileProvider;
@@ -26,6 +31,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -1134,6 +1140,166 @@ public class LocalFilesPlugin extends Plugin {
                 call.resolve();
             } catch (Exception e) {
                 call.reject("Could not delete offline file: " + e.getMessage());
+            }
+        });
+    }
+
+    private File pdfCacheFile(String cacheKey) {
+        File dir = new File(getContext().getCacheDir(), "pdf");
+        if (!dir.exists()) dir.mkdirs();
+        String safe = safeStorageSegment(cacheKey, "document");
+        return new File(dir, safe + ".pdf");
+    }
+
+    /**
+     * Prepara a pré-visualização nativa de um PDF: descarrega-o para a cache da
+     * app (uma vez por versão) e devolve o número de páginas (PdfRenderer).
+     */
+    @PluginMethod
+    public void openPdfPreview(PluginCall call) {
+        String urlString = call.getString("url");
+        String cacheKey = call.getString("cacheKey");
+        JSObject headers = call.getObject("headers");
+        if (urlString == null || cacheKey == null) {
+            call.reject("url and cacheKey are required");
+            return;
+        }
+        runAsync(() -> {
+            try {
+                File cacheFile = pdfCacheFile(cacheKey);
+                if (!cacheFile.exists() || cacheFile.length() == 0) {
+                    File dir = cacheFile.getParentFile();
+                    if (dir != null && !dir.exists() && !dir.mkdirs()) {
+                        throw new IOException("Could not create PDF cache directory");
+                    }
+                    File temp = new File(dir, cacheFile.getName() + ".tmp");
+                    if (temp.exists()) temp.delete();
+                    try {
+                        streamUrlToFile(urlString, headers, temp);
+                        if (!temp.renameTo(cacheFile)) {
+                            throw new IOException("Could not store the PDF in cache");
+                        }
+                    } catch (Exception e) {
+                        if (temp.exists()) temp.delete();
+                        throw e;
+                    }
+                }
+
+                int pageCount;
+                ParcelFileDescriptor pfd = null;
+                PdfRenderer renderer = null;
+                try {
+                    pfd = ParcelFileDescriptor.open(
+                        cacheFile,
+                        ParcelFileDescriptor.MODE_READ_ONLY
+                    );
+                    renderer = new PdfRenderer(pfd);
+                    pageCount = renderer.getPageCount();
+                } finally {
+                    if (renderer != null) {
+                        try {
+                            renderer.close();
+                        } catch (Exception ignored) {}
+                    }
+                    if (pfd != null) {
+                        try {
+                            pfd.close();
+                        } catch (Exception ignored) {}
+                    }
+                }
+                if (pageCount <= 0) throw new IOException("PDF has no pages");
+                JSObject result = new JSObject();
+                result.put("pageCount", pageCount);
+                call.resolve(result);
+            } catch (SecurityException e) {
+                call.reject("This PDF is password-protected or cannot be opened");
+            } catch (Exception e) {
+                call.reject("Could not open PDF: " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Renderiza uma página do PDF em cache para JPEG base64 (viewer in-app).
+     */
+    @PluginMethod
+    public void renderPdfPage(PluginCall call) {
+        String cacheKey = call.getString("cacheKey");
+        long pageIndex = getLongArg(call, "page", 0L);
+        long widthArg = getLongArg(call, "width", 1400L);
+        if (cacheKey == null) {
+            call.reject("cacheKey is required");
+            return;
+        }
+        runAsync(() -> {
+            File cacheFile = pdfCacheFile(cacheKey);
+            if (!cacheFile.exists() || cacheFile.length() == 0) {
+                call.reject("PDF is not loaded");
+                return;
+            }
+            ParcelFileDescriptor pfd = null;
+            PdfRenderer renderer = null;
+            PdfRenderer.Page page = null;
+            try {
+                pfd = ParcelFileDescriptor.open(cacheFile, ParcelFileDescriptor.MODE_READ_ONLY);
+                renderer = new PdfRenderer(pfd);
+                int count = renderer.getPageCount();
+                if (pageIndex < 0 || pageIndex >= count) {
+                    call.reject("Invalid PDF page");
+                    return;
+                }
+                page = renderer.openPage((int) pageIndex);
+                int targetWidth = (int) Math.max(200L, Math.min(widthArg, 2400L));
+                int sourceWidth = Math.max(1, page.getWidth());
+                int sourceHeight = Math.max(1, page.getHeight());
+                int targetHeight = Math.max(
+                    1,
+                    (int) Math.round(((double) sourceHeight * targetWidth) / sourceWidth)
+                );
+                if (targetHeight > 3600) {
+                    targetHeight = 3600;
+                    targetWidth = Math.max(
+                        1,
+                        (int) Math.round(((double) sourceWidth * targetHeight) / sourceHeight)
+                    );
+                }
+                Bitmap bitmap = Bitmap.createBitmap(
+                    targetWidth,
+                    targetHeight,
+                    Bitmap.Config.ARGB_8888
+                );
+                bitmap.eraseColor(Color.WHITE);
+                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out);
+                bitmap.recycle();
+                String imageBase64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                JSObject result = new JSObject();
+                result.put("imageBase64", imageBase64);
+                result.put("width", targetWidth);
+                result.put("height", targetHeight);
+                result.put("pageCount", count);
+                call.resolve(result);
+            } catch (SecurityException e) {
+                call.reject("This PDF is password-protected or cannot be opened");
+            } catch (Exception e) {
+                call.reject("Could not render PDF page: " + e.getMessage());
+            } finally {
+                if (page != null) {
+                    try {
+                        page.close();
+                    } catch (Exception ignored) {}
+                }
+                if (renderer != null) {
+                    try {
+                        renderer.close();
+                    } catch (Exception ignored) {}
+                }
+                if (pfd != null) {
+                    try {
+                        pfd.close();
+                    } catch (Exception ignored) {}
+                }
             }
         });
     }

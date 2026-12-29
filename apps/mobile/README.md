@@ -1,7 +1,7 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.4.0 Híbrida + offline**
+a **mesma** do site, sem duplicação. Estado atual: **v0.5.0 Híbrida + offline + PDF in-app**
 — login, explorador Cloud, previews, versões, partilhas, lixeira, gestor de
 ficheiros locais com **All files access** (armazenamento interno + SD card),
 transferências Local ↔ Cloud (ficheiros e pastas recursivas), copiar/mover/criar/
@@ -197,6 +197,17 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
   rede fica em fila (`QueuedDownloadJob`) e corre quando online.
 - **Pins e filas persistem** entre arranques da app; o estado atualiza via
   evento interno + evento `storage`.
+
+## Marco v0.5 — Visualizador de PDF in-app
+
+- No Android, o modal de preview de PDF deixa de mandar para o browser: o
+  plugin `LocalFiles` descarrega o PDF para a cache da app (`openPdfPreview`,
+  uma vez por versão) e renderiza cada página com `android.graphics.pdf.PdfRenderer`
+  (`renderPdfPage`) para JPEG base64.
+- Componente `NativePdfPreview` mostra a página no modal com navegação
+  anterior/próxima, contador `Page X / Y`, zoom 75%–300%, retry e “Open in
+  browser”; o botão Download continua disponível. PDFs protegidos por password
+  mostram erro claro. Na web mantém-se o `<iframe>` nativo do browser.
 
 ## Próximos passos (planeado)
 

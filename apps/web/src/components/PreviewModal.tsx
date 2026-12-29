@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, FileQuestion, FileText, Loader2 } from "lucide-react";
+import { Download, FileQuestion, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FileEntryDTO, PreviewUrlDTO } from "@ulises/shared";
 import { apiFetch, getErrorMessage } from "@/lib/api";
@@ -8,6 +8,7 @@ import { formatBytes } from "@/lib/format";
 import { isNativePlatform, openPreviewUrl } from "@/lib/platform";
 import { btnPrimary, btnSecondary } from "@/lib/styles";
 import { Modal } from "./Modal";
+import { NativePdfPreview } from "./NativePdfPreview";
 
 type PreviewKind = "image" | "video" | "audio" | "pdf" | "text" | "other";
 
@@ -169,27 +170,11 @@ export function PreviewModal({
             )}
             {kind === "pdf" &&
               (native ? (
-                <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
-                  <FileText className="h-10 w-10 text-slate-300" />
-                  <p className="text-sm font-medium text-slate-700">
-                    PDF preview is not available inside the app
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    Open it in your browser or download it to your device.
-                  </p>
-                  <div className="mt-2 flex flex-wrap justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void openFreshPdfInBrowser()}
-                      className={btnSecondary}
-                    >
-                      Open PDF in browser
-                    </button>
-                    <button type="button" onClick={() => onDownload(file)} className={btnPrimary}>
-                      <Download className="h-4 w-4" /> Download
-                    </button>
-                  </div>
-                </div>
+                <NativePdfPreview
+                  file={file}
+                  url={url}
+                  onOpenInBrowser={() => void openFreshPdfInBrowser()}
+                />
               ) : (
                 <iframe
                   src={url}

@@ -64,6 +64,21 @@ interface NativeLocalFilesPlugin {
     headers?: Record<string, string>;
   }): Promise<{ localUri: string; size: number }>;
   deleteOfflineFile(options: { uri: string }): Promise<void>;
+  openPdfPreview(options: {
+    url: string;
+    cacheKey: string;
+    headers?: Record<string, string>;
+  }): Promise<{ pageCount: number }>;
+  renderPdfPage(options: {
+    cacheKey: string;
+    page: number;
+    width: number;
+  }): Promise<{
+    imageBase64: string;
+    width: number;
+    height: number;
+    pageCount: number;
+  }>;
 }
 
 const NativeLocalFiles = registerPlugin<NativeLocalFilesPlugin>("LocalFiles");
@@ -188,6 +203,27 @@ export const localFiles = {
   async deleteOfflineFile(uri: string): Promise<void> {
     requireAvailable();
     await NativeLocalFiles.deleteOfflineFile({ uri });
+  },
+
+  async openPdfPreview(url: string, cacheKey: string): Promise<number> {
+    requireAvailable();
+    const result = await NativeLocalFiles.openPdfPreview({ url, cacheKey });
+    return Number(result.pageCount ?? 0);
+  },
+
+  async renderPdfPage(
+    cacheKey: string,
+    page: number,
+    width = 1400,
+  ): Promise<{ imageBase64: string; width: number; height: number; pageCount: number }> {
+    requireAvailable();
+    const result = await NativeLocalFiles.renderPdfPage({ cacheKey, page, width });
+    return {
+      imageBase64: String(result.imageBase64 ?? ""),
+      width: Number(result.width ?? 0),
+      height: Number(result.height ?? 0),
+      pageCount: Number(result.pageCount ?? 0),
+    };
   },
 
   async listRoots(): Promise<LocalRoot[]> {

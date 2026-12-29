@@ -373,7 +373,7 @@ device build it must point to an API reachable from the phone (LAN IP or HTTPS d
 `localhost`, and the storage bucket CORS must allow the Capacitor origins
 (`capacitor://localhost`, `https://localhost`).
 
-**Hybrid Local files + offline (Android, v0.4):** the sidebar has **Local files** next to
+**Hybrid Local files + offline + in-app PDF viewer (Android, v0.5):** the sidebar has **Local files** next to
 **My files** (Cloud). On Android it uses **All files access** (`MANAGE_EXTERNAL_STORAGE`)
 to show **Internal storage** + SD cards automatically (no per-folder SAF picker),
 manage local files (copy/move, rename/delete, ZIP create/extract, share sheet,
