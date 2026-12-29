@@ -58,7 +58,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-          cache: gradle
+          # Sem cache: o projeto android/ é gerado só no passo seguinte (sync.sh);
+          # o cache de gradle do setup-java falharia por não existirem *.gradle.
 
       - name: Setup Android SDK platform
         run: |
@@ -95,6 +96,9 @@ jobs:
           APK="apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk"
           [ -f "$APK" ] || { echo "APK não encontrada em $APK" >&2; exit 1; }
           cp "$APK" "dist/Ulises-${VERSION}-debug.apk"
+          # Nome fixo para o botão "Download Android app (APK)" no web
+          # (releases/download/android-latest/Ulises.apk).
+          cp "$APK" "dist/Ulises.apk"
           echo "apk=dist/Ulises-${VERSION}-debug.apk" >> "$GITHUB_OUTPUT"
           ls -lh dist
 
@@ -104,6 +108,35 @@ jobs:
           name: ulises-android
           path: dist/*
           if-no-files-found: error
+
+  latest:
+    name: Publish rolling APK release (android-latest)
+    needs: [android]
+    if: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Android artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ulises-android
+          path: dist
+
+      - name: Create or update release android-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="android-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Ulises.apk dist/Ulises-*-debug.apk --clobber
+          else
+            gh release create "$TAG" dist/Ulises.apk dist/Ulises-*-debug.apk \
+              --title "Ulises Android (latest)" \
+              --notes "APK debug mais recente da branch principal. Instalar por sideload (permitir fontes desconhecidas)." \
+              --prerelease
+          fi
 
   release:
     name: Publish GitHub Release

@@ -1,5 +1,6 @@
 import { Cloud, History, ShieldCheck, Smartphone } from "lucide-react";
 import type { ReactNode } from "react";
+import { ApkDownloadLink } from "./ApkDownloadLink";
 
 const FEATURES = [
   { icon: ShieldCheck, title: "Private by default", text: "Your files live in your own workspace, isolated per tenant." },
@@ -75,6 +76,7 @@ export function AuthShell({
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
           <p className="mt-1.5 text-sm text-slate-500">{subtitle}</p>
           <div className="mt-8">{children}</div>
+          <ApkDownloadLink variant="auth" />
         </div>
       </main>
     </div>

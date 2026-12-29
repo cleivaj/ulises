@@ -62,6 +62,7 @@ import { useAuth } from "./AuthProvider";
 import { FileThumbnail } from "./FileThumbnail";
 import { FolderPicker } from "./FolderPicker";
 import { MembersModal } from "./MembersModal";
+import { ApkDownloadLink } from "./ApkDownloadLink";
 import { PreviewModal } from "./PreviewModal";
 import { PromptModal } from "./PromptModal";
 import { ShareModal } from "./ShareModal";
@@ -1203,6 +1204,8 @@ export function Explorer() {
           <Users className="h-4.5 w-4.5" /> Members
         </button>
       </nav>
+
+      <ApkDownloadLink variant="sidebar" />
 
       <div className="mt-auto space-y-5">
         <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5">
