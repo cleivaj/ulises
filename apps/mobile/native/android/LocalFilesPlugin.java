@@ -2,6 +2,8 @@ package com.ulises.app;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -11,9 +13,11 @@ import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.DocumentsContract;
+import android.content.pm.ResolveInfo;
 import android.provider.Settings;
 import android.webkit.MimeTypeMap;
 import androidx.core.app.ActivityCompat;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -592,6 +596,82 @@ public class LocalFilesPlugin extends Plugin {
                     } catch (Exception ignored) {}
                 }
                 call.reject("Could not save file to device: " + e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Abre um ficheiro local com outra app do Android (chooser "Open with"),
+     * expondo-o temporariamente via FileProvider (content:// com grant de leitura).
+     * Exclui o próprio Ulises do chooser para não criar um loop.
+     */
+    @PluginMethod
+    public void openFile(PluginCall call) {
+        String uriString = call.getString("uri");
+        String mimeType = call.getString("mimeType");
+        if (uriString == null) {
+            call.reject("uri is required");
+            return;
+        }
+        runAsync(() -> {
+            try {
+                File file = fileFromUri(uriString);
+                if (file == null || !file.exists() || file.isDirectory()) {
+                    call.reject("File is not available");
+                    return;
+                }
+                String mime = mimeType != null && mimeType.contains("/")
+                    ? mimeType
+                    : mimeTypeFor(file);
+                Uri contentUri = FileProvider.getUriForFile(
+                    getContext(),
+                    getContext().getPackageName() + ".fileprovider",
+                    file
+                );
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(contentUri, mime);
+                intent.setClipData(ClipData.newUri(getContext().getContentResolver(), file.getName(), contentUri));
+                intent.addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK
+                );
+
+                List<ResolveInfo> handlers = getContext()
+                    .getPackageManager()
+                    .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+                List<ResolveInfo> external = new ArrayList<>();
+                String ownPackage = getContext().getPackageName();
+                for (ResolveInfo info : handlers) {
+                    if (
+                        info.activityInfo != null &&
+                        !ownPackage.equals(info.activityInfo.packageName)
+                    ) {
+                        external.add(info);
+                    }
+                }
+                if (external.isEmpty()) {
+                    call.reject("No app installed can open this type of file");
+                    return;
+                }
+
+                Intent chooser = Intent.createChooser(intent, "Open with");
+                ComponentName[] excluded = new ComponentName[] {
+                    new ComponentName(getContext(), MainActivity.class),
+                };
+                chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, excluded);
+                chooser.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+                getBridge()
+                    .executeOnMainThread(() -> {
+                        try {
+                            getActivity().startActivity(chooser);
+                            call.resolve();
+                        } catch (Exception e) {
+                            call.reject("Could not open file: " + e.getMessage());
+                        }
+                    });
+            } catch (Exception e) {
+                call.reject("Could not open file: " + e.getMessage());
             }
         });
     }

@@ -168,7 +168,7 @@ if (existsSync(manifestPath)) {
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
-                <data android:mimeType="application/x-directory" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>`;
     manifest = manifest.replace("        </activity>", filters);
@@ -176,6 +176,19 @@ if (existsSync(manifestPath)) {
   writeFileSync(manifestPath, manifest);
 } else {
   console.warn(`patch-android: AndroidManifest.xml não encontrado em ${manifestPath}`);
+}
+
+// FileProvider: expor ficheiros de qualquer volume (interno/SD) para "Open with".
+const filePathsPath = resolve(ANDROID_DIR, "app/src/main/res/xml/file_paths.xml");
+if (existsSync(filePathsPath)) {
+  let filePaths = readFileSync(filePathsPath, "utf8");
+  if (!filePaths.includes("<root-path")) {
+    filePaths = filePaths.replace(
+      "</paths>",
+      '    <root-path name="ulises_root" path="." />\n</paths>',
+    );
+    writeFileSync(filePathsPath, filePaths);
+  }
 }
 
 console.log(

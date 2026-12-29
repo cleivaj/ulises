@@ -46,6 +46,7 @@ interface NativeLocalFilesPlugin {
   resolveExternalPath(options: {
     uri: string;
   }): Promise<Partial<ResolvedExternalPath>>;
+  openFile(options: { uri: string; mimeType?: string | null }): Promise<void>;
 }
 
 const NativeLocalFiles = registerPlugin<NativeLocalFilesPlugin>("LocalFiles");
@@ -115,6 +116,11 @@ export const localFiles = {
       exists: Boolean(result.exists),
       isDirectory: Boolean(result.isDirectory),
     };
+  },
+
+  async openFile(uri: string, mimeType?: string | null): Promise<void> {
+    requireAvailable();
+    await NativeLocalFiles.openFile({ uri, mimeType: mimeType ?? undefined });
   },
 
   async listRoots(): Promise<LocalRoot[]> {

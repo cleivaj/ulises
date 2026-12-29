@@ -378,7 +378,8 @@ to show **Internal storage** + SD cards automatically (no per-folder SAF picker)
 manage local files, select files and **Upload to Cloud** (streaming single or
 multipart upload), and use **Save to device** on cloud files to download them
 into a device folder. Intent filters let Ulises handle `ACTION_VIEW` for folders
-and files from other apps. Android has no public API to force a third-party app
+and all files (`*/*`) from other apps; tapping a local file opens it in another app
+via FileProvider + “Open with”, while the checkbox selects it for upload. Android has no public API to force a third-party app
 as the universal default file manager or replace the system picker (DocumentsUI);
 grant All files access and choose Ulises in “Open with” where the OEM allows.
 The native plugin lives in `apps/mobile/native/android/LocalFilesPlugin.java` and

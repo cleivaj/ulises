@@ -262,11 +262,16 @@ export function LocalExplorer({
     void loadStorage(false);
   };
 
-  const openEntry = (entry: LocalEntry) => {
+  const openEntry = async (entry: LocalEntry) => {
     if (entry.isDirectory) {
       void loadDirectory(entry.uri, [...crumbs, { uri: entry.uri, name: entry.name }]);
-    } else {
-      toggleSelected(entry.uri);
+      return;
+    }
+    setError(null);
+    try {
+      await localFiles.openFile(entry.uri, entry.mimeType);
+    } catch (err) {
+      setError(getErrorMessage(err));
     }
   };
 
@@ -524,7 +529,7 @@ export function LocalExplorer({
                 )}
                 <button
                   type="button"
-                  onClick={() => openEntry(entry)}
+                  onClick={() => void openEntry(entry)}
                   className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none"
                 >
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100/80">

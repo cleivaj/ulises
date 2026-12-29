@@ -140,9 +140,14 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
   - `MANAGE_EXTERNAL_STORAGE` (+ `READ/WRITE_EXTERNAL_STORAGE` antigos até API 32/29
     e `requestLegacyExternalStorage` para Android 10);
   - intent filters `ACTION_VIEW` para pastas (`resource/folder`, `inode/directory`,
-    `vnd.android.document/directory`, `application/x-directory`, scheme `file`/`content`),
-    para o Ulises aparecer como opção em “Abrir com” e poder ser escolhido como
-    app de ficheiros predefinida onde o Android/OEM permitir.
+    `vnd.android.document/directory`, `application/x-directory`) e para todos os
+    ficheiros (`*/*`, scheme `file`/`content`), para o Ulises aparecer como opção
+    em “Abrir com” e poder ser escolhido como app de ficheiros predefinida onde o
+    Android/OEM permitir.
+  - tocar num ficheiro local abre-o noutra app (`openFile` via FileProvider +
+    chooser “Open with”, excluindo o próprio Ulises para evitar loop); o checkbox
+    continua a servir para selecionar/upload. O `file_paths.xml` passa a incluir
+    `<root-path>` para cobrir armazenamento interno e SD.
   - `apps/web` lê `App.getLaunchUrl()` / `appUrlOpen` e abre a pasta/ficheiro
     recebido no explorador Local (mapeia `file://` e
     `ExternalStorageProvider` `content://` para caminho local).
