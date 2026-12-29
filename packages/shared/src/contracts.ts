@@ -99,6 +99,13 @@ export interface RegisterInputDTO {
   email: string;
   password: string;
   workspaceName?: string;
+  /** Obrigatório quando o registo público está desativado (token do convite). */
+  inviteToken?: string;
+}
+
+export interface AuthConfigDTO {
+  /** false = registo público fechado; só com convite é possível criar conta. */
+  registrationEnabled: boolean;
 }
 
 export interface LoginInputDTO {

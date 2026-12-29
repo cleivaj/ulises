@@ -6,8 +6,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/AuthShell";
 import { useAuth } from "@/components/AuthProvider";
-import { getErrorMessage } from "@/lib/api";
-import { readNextParam, withNext } from "@/lib/navigation";
+import type { AuthConfigDTO } from "@ulises/shared";
+import { apiFetch, getErrorMessage } from "@/lib/api";
+import { inviteTokenFromNext, readNextParam, withNext } from "@/lib/navigation";
 import { btnPrimary, inputClass, labelClass } from "@/lib/styles";
 
 export default function RegisterPage() {
@@ -20,6 +21,7 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [nextPath, setNextPath] = useState("/");
+  const [registrationEnabled, setRegistrationEnabled] = useState<boolean | null>(null);
   // Capturado uma única vez no browser (nunca no prerender estático) para que
   // dois redirects concorrentes não leiam um URL já alterado.
   const nextPathRef = useRef("/");
@@ -29,6 +31,15 @@ export default function RegisterPage() {
     nextPathRef.current = target;
     setNextPath(target);
   }, []);
+
+  useEffect(() => {
+    apiFetch<AuthConfigDTO>("/auth/config", { auth: false, workspace: false })
+      .then((config) => setRegistrationEnabled(config.registrationEnabled))
+      .catch(() => setRegistrationEnabled(false));
+  }, []);
+
+  const inviteToken = inviteTokenFromNext(nextPath);
+  const registrationClosed = registrationEnabled === false && !inviteToken;
 
   useEffect(() => {
     if (ready && user) router.replace(nextPathRef.current);
@@ -48,6 +59,7 @@ export default function RegisterPage() {
         email: email.trim(),
         password,
         ...(workspaceName.trim() ? { workspaceName: workspaceName.trim() } : {}),
+        ...(inviteToken ? { inviteToken } : {}),
       });
       router.replace(nextPathRef.current);
     } catch (err) {
@@ -59,9 +71,32 @@ export default function RegisterPage() {
 
   return (
     <AuthShell
-      title="Create your cloud"
-      subtitle="A personal workspace is created automatically — no setup needed"
+      title={registrationClosed ? "Registration is closed" : "Create your cloud"}
+      subtitle={
+        registrationClosed
+          ? "Ulises is a private cloud — access is by invitation only"
+          : inviteToken
+            ? "You were invited — create your account to join the workspace"
+            : "A personal workspace is created automatically — no setup needed"
+      }
     >
+      {registrationEnabled === null ? (
+        <div className="flex items-center gap-2 text-sm text-slate-400">
+          <Loader2 className="h-4 w-4 animate-spin" /> Checking registration…
+        </div>
+      ) : registrationClosed ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm leading-relaxed text-slate-600 shadow-sm">
+            <p>
+              Public sign-up is disabled. Ask a workspace owner for an invitation link to
+              create an account.
+            </p>
+          </div>
+          <Link href="/login/" className={`${btnPrimary} w-full py-2.5`}>
+            Back to sign in
+          </Link>
+        </div>
+      ) : (
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div>
           <label htmlFor="name" className={labelClass}>
@@ -138,6 +173,7 @@ export default function RegisterPage() {
         </button>
       </form>
 
+      )}
       <p className="mt-6 text-center text-sm text-slate-500">
         Already have an account?{" "}
         <Link href={withNext("/login/", nextPath)} className="font-medium text-indigo-600 hover:text-indigo-500">

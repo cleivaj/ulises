@@ -23,3 +23,11 @@ export class EmailAlreadyInUseError extends DomainError {
     super("An account with this email already exists", 409, "EMAIL_IN_USE");
   }
 }
+
+export class RegistrationDisabledError extends DomainError {
+  constructor(
+    message = "Public registration is disabled. Ask a workspace owner for an invitation.",
+  ) {
+    super(message, 403, "REGISTRATION_DISABLED");
+  }
+}

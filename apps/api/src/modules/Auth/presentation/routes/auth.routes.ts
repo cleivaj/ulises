@@ -21,6 +21,7 @@ const refreshLimiter = createRateLimiter({
   name: "refresh",
 });
 
+router.get("/config", controller.config);
 router.post("/register", authLimiter, validateBody(RegisterSchema), controller.register);
 router.post("/login", authLimiter, validateBody(LoginSchema), controller.login);
 router.post("/refresh", refreshLimiter, validateBody(RefreshTokenSchema), controller.refresh);

@@ -56,6 +56,27 @@ controlo manual e recuperação.
 > **Nota:** os scripts `~/scripts/ulises-*.sh` são locais desta máquina (não
 > versionados no repositório). Este runbook é a referência para os recriar.
 
+## Registo e convites (cloud privada)
+
+Em produção o **registo público está desligado** (`REGISTRATION_ENABLED=false` no
+`.env` da raiz). Só é possível criar conta com um **convite válido** emitido por um
+OWNER/ADMIN autenticado do workspace (Members → Invite people); o token do convite
+tem de corresponder ao email convidado:
+
+- `POST /api/v1/auth/register` sem convite → `403 REGISTRATION_DISABLED`
+- com convite válido (`inviteToken`) e email certo → cria conta; depois o convite é
+  aceite em `/invite/?token=…`
+- a página `/register/` mostra “Registration is closed” e `/login/` esconde o link
+  “Create an account” (exceto quando vem de um link de convite)
+- `GET /api/v1/auth/config` (público) expõe `{ registrationEnabled }`
+
+Em desenvolvimento (`apps/api/.env.example`) o default é `true` para permitir
+registos livres nos testes/smoke. Em CI os smoke tests correm com o default true.
+
+A base de dados de produção foi povoada com o utilizador real de dev
+(`web@cleiva.dev`, workspace `cleiva`, OWNER, quota 1 TiB); os restantes utilizadores
+de dev eram contas de smoke tests e não foram copiados.
+
 ## Atualizar a aplicação (após alterações no código)
 
 ```bash

@@ -6,8 +6,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { AuthShell } from "@/components/AuthShell";
 import { useAuth } from "@/components/AuthProvider";
-import { getErrorMessage } from "@/lib/api";
-import { readNextParam, withNext } from "@/lib/navigation";
+import type { AuthConfigDTO } from "@ulises/shared";
+import { apiFetch, getErrorMessage } from "@/lib/api";
+import { inviteTokenFromNext, readNextParam, withNext } from "@/lib/navigation";
 import { btnPrimary, inputClass, labelClass } from "@/lib/styles";
 
 export default function LoginPage() {
@@ -18,6 +19,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [nextPath, setNextPath] = useState("/");
+  const [registrationEnabled, setRegistrationEnabled] = useState<boolean | null>(null);
   // Capturado uma única vez no browser (nunca no prerender estático) para que
   // dois redirects concorrentes não leiam um URL já alterado.
   const nextPathRef = useRef("/");
@@ -26,6 +28,12 @@ export default function LoginPage() {
     const target = readNextParam();
     nextPathRef.current = target;
     setNextPath(target);
+  }, []);
+
+  useEffect(() => {
+    apiFetch<AuthConfigDTO>("/auth/config", { auth: false, workspace: false })
+      .then((config) => setRegistrationEnabled(config.registrationEnabled))
+      .catch(() => setRegistrationEnabled(false));
   }, []);
 
   useEffect(() => {
@@ -95,12 +103,19 @@ export default function LoginPage() {
         </button>
       </form>
 
-      <p className="mt-6 text-center text-sm text-slate-500">
-        New to Ulises?{" "}
-        <Link href={withNext("/register/", nextPath)} className="font-medium text-indigo-600 hover:text-indigo-500">
-          Create an account
-        </Link>
-      </p>
+      {registrationEnabled === null ? null : registrationEnabled ||
+        inviteTokenFromNext(nextPath) ? (
+        <p className="mt-6 text-center text-sm text-slate-500">
+          New to Ulises?{" "}
+          <Link href={withNext("/register/", nextPath)} className="font-medium text-indigo-600 hover:text-indigo-500">
+            Create an account
+          </Link>
+        </p>
+      ) : (
+        <p className="mt-6 text-center text-xs text-slate-400">
+          Private cloud · access by invitation only
+        </p>
+      )}
     </AuthShell>
   );
 }

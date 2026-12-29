@@ -25,6 +25,7 @@ interface RegisterInput {
   email: string;
   password: string;
   workspaceName?: string;
+  inviteToken?: string;
 }
 
 interface AuthContextValue {

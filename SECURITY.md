@@ -13,7 +13,10 @@ controls that are implemented and verified, known limitations, and a deployment 
 - Login compares against a dummy bcrypt hash when the email does not exist to reduce
   timing-based user enumeration; login errors are always `INVALID_CREDENTIALS`.
 - Registration auto-creates a personal workspace with an `OWNER` membership inside one
-  transaction.
+  transaction. In production (`REGISTRATION_ENABLED=false`) open registration is
+  disabled: an account can only be created with a valid `inviteToken` issued by an
+  authenticated workspace OWNER/ADMIN for that exact email; otherwise `403
+  REGISTRATION_DISABLED`.
 - Logout deactivates the session for the provided refresh token.
 
 ## Authorization & tenant isolation

@@ -25,6 +25,7 @@ x-backend-env: &backend-env
   RATE_LIMIT_REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env}@redis:6379
   FRONT_URL: ${FRONT_URL:?defina FRONT_URL no .env}
   CORS_ORIGINS: ${CORS_ORIGINS:?defina CORS_ORIGINS no .env}
+  REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-false}
   STORAGE_REGION: auto
   STORAGE_FORCE_PATH_STYLE: "false"
 

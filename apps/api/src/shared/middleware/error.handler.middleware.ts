@@ -33,7 +33,8 @@ export type DomainErrorCode =
   | "SHARE_DOWNLOAD_LIMIT_REACHED"
   | "RATE_LIMITED"
   | "INVALID_BODY"
-  | "PAYLOAD_TOO_LARGE";
+  | "PAYLOAD_TOO_LARGE"
+  | "REGISTRATION_DISABLED";
 
 export class DomainError extends Error {
   constructor(

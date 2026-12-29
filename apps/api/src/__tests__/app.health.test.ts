@@ -58,4 +58,21 @@ describe("Olimpo API (HTTP smoke, sem BD)", () => {
     expect(res.headers["x-frame-options"] ?? res.headers["content-security-policy"]).toBeTruthy();
     expect(res.headers["x-powered-by"]).toBeUndefined();
   });
+
+  it("GET /auth/config reports public registration status", async () => {
+    const previous = process.env.REGISTRATION_ENABLED;
+    try {
+      delete process.env.REGISTRATION_ENABLED;
+      let res = await request(app).get("/api/v1/auth/config");
+      expect(res.status).toBe(200);
+      expect(res.body.payload).toEqual({ registrationEnabled: true });
+
+      process.env.REGISTRATION_ENABLED = "false";
+      res = await request(app).get("/api/v1/auth/config");
+      expect(res.body.payload).toEqual({ registrationEnabled: false });
+    } finally {
+      if (previous === undefined) delete process.env.REGISTRATION_ENABLED;
+      else process.env.REGISTRATION_ENABLED = previous;
+    }
+  });
 });

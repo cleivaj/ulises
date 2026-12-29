@@ -7,6 +7,7 @@ import { RefreshTokenUseCase } from "../../application/useCases/RefreshToken.use
 import { LogoutUseCase } from "../../application/useCases/Logout.useCase";
 import { GetMeUseCase } from "../../application/useCases/GetMe.useCase";
 import { RequestMeta } from "../../application/dtos/Auth.dto";
+import { isRegistrationEnabled } from "../../../../config/features.config";
 
 function requestMeta(req: Request): RequestMeta {
   return {
@@ -42,6 +43,7 @@ export class AuthController {
           email: req.body.email,
           password: req.body.password,
           workspaceName: req.body.workspaceName,
+          inviteToken: req.body.inviteToken,
         },
         requestMeta(req),
       );
@@ -79,6 +81,13 @@ export class AuthController {
     } catch (error) {
       next(error);
     }
+  };
+
+  public readonly config: RequestHandler = (_req, res): void => {
+    res.status(200).json({
+      message: null,
+      payload: { registrationEnabled: isRegistrationEnabled() },
+    });
   };
 
   public readonly me: RequestHandler = async (req, res, next): Promise<void> => {

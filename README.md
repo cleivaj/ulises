@@ -108,6 +108,7 @@ Open http://localhost:3000, create an account and start uploading. The API healt
 | `AUDIT_RETENTION_DAYS` | Optional (`90` by default). Share access audit events older than this are purged; `0` disables the purge. |
 | `UPLOAD_SESSION_RETENTION_DAYS` | Optional (`7` by default). `PENDING` upload sessions expired more than this many days ago are deleted; `0` disables the cleanup. |
 | `CORS_ORIGINS` | Optional. Comma-separated allowlist of browser origins (e.g., `https://app.example.com,capacitor://localhost,https://localhost`). When unset, CORS reflects the request origin (dev/local default). |
+| `REGISTRATION_ENABLED` | Optional (`true` by default; production compose defaults to `false`). When `false`, `POST /auth/register` requires a valid `inviteToken` for the invited email; open sign-up is disabled and `/auth/config` reports it. |
 
 ### `apps/web/.env.local`
 

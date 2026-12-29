@@ -19,3 +19,12 @@ export function withNext(path: string, next: string): string {
   if (target === "/") return path;
   return `${path}?next=${encodeURIComponent(target)}`;
 }
+
+/** Extrai o token de um `next` do tipo `/invite/?token=...` (usado no registo por convite). */
+export function inviteTokenFromNext(nextPath: string): string | null {
+  if (!nextPath.startsWith("/invite")) return null;
+  const queryIndex = nextPath.indexOf("?");
+  if (queryIndex === -1) return null;
+  const token = new URLSearchParams(nextPath.slice(queryIndex + 1)).get("token");
+  return token && token.trim() ? token.trim() : null;
+}

@@ -5,6 +5,7 @@ export const RegisterSchema = z.object({
   email: z.email(),
   password: z.string().min(8).max(128),
   workspaceName: z.string().trim().min(1).max(80).optional(),
+  inviteToken: z.string().min(16).max(200).optional(),
 });
 
 export const LoginSchema = z.object({
