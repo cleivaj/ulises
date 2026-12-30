@@ -5,6 +5,7 @@ import { AuthProvider } from "@/components/AuthProvider";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { MobileUpdatePrompt } from "@/components/MobileUpdatePrompt";
 import { DesktopUpdatePrompt } from "@/components/DesktopUpdatePrompt";
+import { SystemBarsSync } from "@/components/SystemBarsSync";
 
 export const metadata: Metadata = {
   title: "Ulises — Personal Cloud",
@@ -45,6 +46,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="min-h-dvh bg-slate-50 text-slate-900 antialiased">
         <AuthProvider>{children}</AuthProvider>
         <ServiceWorkerRegister />
+        <SystemBarsSync />
         <MobileUpdatePrompt />
         <DesktopUpdatePrompt />
       </body>

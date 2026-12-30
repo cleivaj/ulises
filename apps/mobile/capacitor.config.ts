@@ -24,9 +24,9 @@ const config: CapacitorConfig = {
     SystemBars: {
       insetsHandling: "css",
       initialViewportFitValueHint: "cover",
-      // UI principal é clara -> ícones da status bar escuros ("LIGHT" no
-      // vocabulário do plugin = dark content on light background).
-      style: "LIGHT",
+      // "DEFAULT" segue o tema do sistema no arranque (igual ao tema inicial
+      // da web); o JS sincroniza depois com o tema escolhido na app.
+      style: "DEFAULT",
     },
   },
 };

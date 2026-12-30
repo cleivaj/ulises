@@ -96,8 +96,8 @@ import {
   isTauriPlatform,
   nativePlatform,
   openDownloadUrl,
-  setSystemBarsStyle,
 } from "@/lib/platform";
+import { setSystemBarsDrawerOpen } from "@/lib/systemBars";
 import { getSession, getWorkspaceId, updateSessionTokens } from "@/lib/session";
 import {
   isLocalFilesAvailable,
@@ -372,14 +372,15 @@ export function Explorer() {
     };
   }, []);
 
-  // Status bar: ícones escuros no ecrã claro; claros quando o drawer escuro abre.
+  // Drawer mobile tem fundo escuro: força ícones claros enquanto está aberto.
   useEffect(() => {
     if (nativePlatform() !== "android") return;
-    void setSystemBarsStyle(mobileNavOpen ? "DARK" : "LIGHT");
-    return () => {
-      if (mobileNavOpen) void setSystemBarsStyle("LIGHT");
-    };
+    setSystemBarsDrawerOpen(mobileNavOpen);
   }, [mobileNavOpen]);
+  useEffect(() => {
+    if (nativePlatform() !== "android") return;
+    return () => setSystemBarsDrawerOpen(false);
+  }, []);
 
   // Modais
   const [newFolderOpen, setNewFolderOpen] = useState(false);

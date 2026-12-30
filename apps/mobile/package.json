@@ -1,6 +1,6 @@
 {
   "name": "@ulises/mobile",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "private": true,
   "description": "Ulises mobile shell — Capacitor wrapper around apps/web static export",
   "scripts": {
