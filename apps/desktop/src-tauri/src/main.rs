@@ -414,6 +414,11 @@ fn render_pdf_jpeg(pdf: &Path, page: u32, width: u32) -> Result<Vec<u8>, String>
 }
 
 #[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     open_url(&url)
 }
@@ -1003,6 +1008,7 @@ fn local_resolve_external_path(uri: String) -> ExternalPath {
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            app_version,
             open_external_url,
             save_blob_to_downloads,
             local_get_all_files_access,

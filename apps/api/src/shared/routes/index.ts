@@ -4,7 +4,12 @@ import workspaceRoutes from "../../modules/Workspace/presentation/routes/workspa
 import invitationRoutes from "../../modules/Workspace/presentation/routes/invitation.routes";
 import filesystemRoutes from "../../modules/Filesystem/presentation/routes/filesystem.routes";
 import publicShareRoutes from "../../modules/Filesystem/presentation/routes/publicShare.routes";
-import { getLatestAndroidApk, getLatestAndroidRelease } from "../utils/githubRelease.util";
+import {
+  getLatestAndroidApk,
+  getLatestAndroidRelease,
+  getLatestDesktopAppImageStream,
+  getLatestDesktopRelease,
+} from "../utils/githubRelease.util";
 import { createRateLimiter } from "../middleware/rateLimit.middleware";
 
 const router = Router();
@@ -42,6 +47,32 @@ router.get("/mobile/apk", async (_req, res, next) => {
     res.setHeader("Content-Length", String(apk.data.length));
     res.setHeader("Cache-Control", "no-store");
     res.status(200).end(apk.data);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Metadados públicos da app desktop (Tauri AppImage) e download direto via
+// Express (sem passar pelo GitHub no telemóvel/PC do utilizador).
+router.get("/desktop/latest", async (_req, res, next) => {
+  try {
+    const payload = await getLatestDesktopRelease();
+    res.status(200).json({ message: null, payload });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get("/desktop/appimage", async (_req, res, next) => {
+  try {
+    const file = await getLatestDesktopAppImageStream();
+    res.status(200);
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("Content-Disposition", `attachment; filename="${file.fileName}"`);
+    if (file.contentLength) res.setHeader("Content-Length", file.contentLength);
+    res.setHeader("Cache-Control", "no-store");
+    file.stream.on("error", () => res.destroy());
+    file.stream.pipe(res);
   } catch (error) {
     next(error);
   }

@@ -82,6 +82,7 @@ import { PromptModal } from "./PromptModal";
 import { ShareModal } from "./ShareModal";
 import { VersionsModal } from "./VersionsModal";
 import {
+  API_URL,
   ApiError,
   apiFetch,
   downloadFromApi,
@@ -91,6 +92,7 @@ import {
 } from "@/lib/api";
 import { formatBytes, formatDate, initials, localId } from "@/lib/format";
 import { nativePlatform, openDownloadUrl, setSystemBarsStyle } from "@/lib/platform";
+import { getSession, getWorkspaceId, updateSessionTokens } from "@/lib/session";
 import {
   isLocalFilesAvailable,
   localFiles,
@@ -107,6 +109,8 @@ import {
   pinCloudEntry,
   removeQueuedDownloadJob,
   removeQueuedUploadJob,
+  setQueuedDownloadJobs as persistQueuedDownloadJobs,
+  setQueuedUploadJobs as persistQueuedUploadJobs,
   subscribeOfflineChanges,
   unpinOfflineRoot,
   type OfflineEntry,
@@ -280,6 +284,7 @@ export function Explorer() {
   const [queuedDownloadJobs, setQueuedDownloadJobs] = useState<QueuedDownloadJob[]>([]);
   const [online, setOnline] = useState(true);
   const [queueTick, setQueueTick] = useState(0);
+  const [nativeBackgroundRunning, setNativeBackgroundRunning] = useState(false);
   const [localCleanup, setLocalCleanup] = useState<{ entries: LocalEntry[] } | null>(null);
   const [cleanupBusy, setCleanupBusy] = useState(false);
 
@@ -404,6 +409,8 @@ export function Explorer() {
   >(async () => undefined);
   const processingQueueRef = useRef(false);
   const queueBackoffUntilRef = useRef(0);
+  const nativeBackgroundRef = useRef(false);
+  const handoffInFlightRef = useRef(false);
 
   const isSearchMode = searchQuery !== null;
   const canUpload = view === "files" && !isSearchMode;
@@ -1347,9 +1354,141 @@ export function Explorer() {
     }
   };
 
+  const handoffNativeBackground = async () => {
+    if (!isLocalFilesAvailable() || nativePlatform() !== "android") return;
+    if (nativeBackgroundRef.current || handoffInFlightRef.current) return;
+    const session = getSession();
+    const workspaceId = getWorkspaceId();
+    const uploadJobs = getQueuedUploadJobs();
+    const downloadJobs = getQueuedDownloadJobs();
+    if (!session || !workspaceId || (uploadJobs.length === 0 && downloadJobs.length === 0)) {
+      return;
+    }
+    handoffInFlightRef.current = true;
+    try {
+      const started = await localFiles.startBackgroundTransfers({
+        apiUrl: API_URL,
+        token: session.token,
+        refreshToken: session.refreshToken,
+        workspaceId,
+        uploadJobs,
+        downloadJobs,
+      });
+      if (started) {
+        persistQueuedUploadJobs([]);
+        persistQueuedDownloadJobs([]);
+        setQueuedUploadJobs([]);
+        setQueuedDownloadJobs([]);
+        nativeBackgroundRef.current = true;
+        setNativeBackgroundRunning(true);
+        setNotice("Transfers handed to Android background queue");
+      }
+    } catch {
+      // fica na fila JS para tentar quando a app voltar
+    } finally {
+      handoffInFlightRef.current = false;
+    }
+  };
+
+  const recoverNativeBackground = async (): Promise<boolean> => {
+    if (!isLocalFilesAvailable() || nativePlatform() !== "android") return false;
+    try {
+      const state = await localFiles.recoverBackgroundTransfers();
+      if (state.token && state.refreshToken) {
+        updateSessionTokens(state.token, state.refreshToken);
+      }
+      if (state.running) {
+        nativeBackgroundRef.current = true;
+        setNativeBackgroundRunning(true);
+        return true;
+      }
+      const wasRunning = nativeBackgroundRef.current;
+      nativeBackgroundRef.current = false;
+      setNativeBackgroundRunning(false);
+      if (wasRunning) setNotice("Background transfers finished");
+      const merge = <T extends { id: string }>(existing: T[], incoming: T[]): T[] => {
+        const map = new Map(existing.map((item) => [item.id, item]));
+        for (const item of incoming) {
+          if (item && typeof item.id === "string") map.set(item.id, item);
+        }
+        return Array.from(map.values());
+      };
+      const remainingUploads = (state.uploadJobs ?? []) as QueuedUploadJob[];
+      const remainingDownloads = (state.downloadJobs ?? []) as QueuedDownloadJob[];
+      if (remainingUploads.length > 0 || remainingDownloads.length > 0) {
+        const nextUp = merge(getQueuedUploadJobs(), remainingUploads);
+        const nextDown = merge(getQueuedDownloadJobs(), remainingDownloads);
+        persistQueuedUploadJobs(nextUp);
+        persistQueuedDownloadJobs(nextDown);
+        setQueuedUploadJobs(nextUp);
+        setQueuedDownloadJobs(nextDown);
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  // Handoff para WorkManager quando a app vai para segundo plano; ao voltar,
+  // recupera o estado/tokens e os jobs que não tenham conseguido terminar.
+  useEffect(() => {
+    if (!isLocalFilesAvailable() || nativePlatform() !== "android") return;
+    let disposed = false;
+    let pollTimer: number | null = null;
+    let removeListener: (() => void) | null = null;
+    const schedulePoll = (running: boolean) => {
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (!disposed && running) {
+        pollTimer = window.setTimeout(() => void poll(), 3000);
+      }
+    };
+    const poll = async () => {
+      const running = await recoverNativeBackground();
+      if (!disposed) schedulePoll(running);
+    };
+    void poll();
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") void handoffNativeBackground();
+      else void poll();
+    };
+    const onFocus = () => void poll();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    void (async () => {
+      try {
+        const { App } = await import("@capacitor/app");
+        if (disposed) return;
+        const handle = await App.addListener("appStateChange", ({ isActive }) => {
+          if (!isActive) void handoffNativeBackground();
+          else void poll();
+        });
+        if (disposed) {
+          void handle.remove();
+          return;
+        }
+        removeListener = () => {
+          void handle.remove();
+        };
+      } catch {
+        // sem listener nativo
+      }
+    })();
+    return () => {
+      disposed = true;
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      removeListener?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Processa filas offline quando a ligação volta (ou a cada 30 s / foco).
   useEffect(() => {
-    if (!online || processingQueueRef.current) return;
+    if (!online || processingQueueRef.current || nativeBackgroundRef.current) return;
     if (Date.now() < queueBackoffUntilRef.current) return;
     if (queuedUploadJobs.length === 0 && queuedDownloadJobs.length === 0) return;
     processingQueueRef.current = true;
@@ -2288,7 +2427,10 @@ export function Explorer() {
       </main>
 
       {/* Painel de transferências */}
-      {(uploads.length > 0 || queuedUploadJobs.length > 0 || queuedDownloadJobs.length > 0) && (
+      {(uploads.length > 0 ||
+        queuedUploadJobs.length > 0 ||
+        queuedDownloadJobs.length > 0 ||
+        nativeBackgroundRunning) && (
         <div
           className="fixed right-4 z-40 w-[min(22rem,calc(100vw-2rem))] animate-scale-in rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"
           style={{ bottom: "calc(1rem + var(--safe-bottom))" }}
@@ -2306,6 +2448,12 @@ export function Explorer() {
               active
             </span>
           </div>
+          {nativeBackgroundRunning && (
+            <div className="mb-2 rounded-xl bg-indigo-50 px-3 py-2 text-[11px] leading-relaxed text-indigo-700">
+              Transfers running in the Android background queue. You can close the app —
+              progress is kept in the notification/task manager.
+            </div>
+          )}
           <ul className="max-h-64 space-y-1.5 overflow-y-auto">
             {uploads.map((task) => {
               const isMultipart = task.mode === "MULTIPART";

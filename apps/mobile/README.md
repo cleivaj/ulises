@@ -1,7 +1,7 @@
 # Ulises Mobile (Capacitor)
 
 App Android/iOS que embrulha o export estático do Next (`apps/web/out`) — a UI é
-a **mesma** do site, sem duplicação. Estado atual: **v0.6.1 Híbrida + offline + PDF in-app (Cloud/Local/Offline) + share sheet + perfil/tema + APK self-hosted**
+a **mesma** do site, sem duplicação. Estado atual: **v0.8.0 Híbrida + offline + PDF in-app + share sheet + perfil/tema + APK self-hosted + background nativo**
 — login, explorador Cloud, previews, versões, partilhas, lixeira, gestor de
 ficheiros locais com **All files access** (armazenamento interno + SD card),
 transferências Local ↔ Cloud (ficheiros e pastas recursivas), copiar/mover/criar/
@@ -244,6 +244,21 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
   login.
 - `/api/v1/mobile/latest` devolve `apkUrl = <FRONT_URL>/api/v1/mobile/apk`;
   o botão APK do site e o banner de update usam esse URL.
+
+## Marco v0.8 — Uploads/downloads em background nativo (WorkManager)
+
+- Quando a app vai para segundo plano com fila offline pendente, o JS entrega
+  os jobs + tokens/workspace ao plugin; o **WorkManager** (`BackgroundTransferWorker.java`,
+  `androidx.work:work-runtime:2.10.0`) corre com constraint de rede mesmo com a
+  app fechada e processa uploads (incl. pastas recursivas, single/multipart) e
+  downloads (ficheiro/pasta) nativamente em Java.
+- O Worker renova o access token via refresh token e guarda os tokens novos em
+  `SharedPreferences`; ao voltar à app, `AuthProvider` sincroniza os tokens
+  antes do bootstrap e o Explorer recupera jobs restantes/tokens
+  (`recoverBackgroundTransfers`), voltando a processar em JS o que falhou.
+- Handoff é feito em `visibilitychange`/`appStateChange`; se a app for fechada,
+  o WorkManager continua. Sem foreground service/notificação obrigatória
+  (WorkManager persistente com constraint `NetworkType.CONNECTED`).
 
 ## Próximos passos (planeado)
 

@@ -87,4 +87,49 @@ describe("GET /api/v1/mobile/latest + /mobile/apk", () => {
     expect(res.headers["content-disposition"]).toMatch(/filename="Ulises-[^"]+\.apk"/);
     expect(Buffer.from(res.body).equals(Buffer.from([1, 2, 3, 4]))).toBe(true);
   });
+
+  it("expõe /desktop/latest e serve o AppImage pelo Express", async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/desktop-latest/latest.json")) {
+        return new Response(
+          JSON.stringify({
+            version: "0.7.3",
+            publishedAt: "2026-12-30T10:00:00Z",
+            assets: { appimage: "Ulises-Linux.AppImage" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/desktop-latest/Ulises-Linux.AppImage")) {
+        return new Response(new Uint8Array([5, 6, 7]), {
+          status: 200,
+          headers: { "Content-Type": "application/octet-stream", "Content-Length": "3" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const latest = await request(app).get("/api/v1/desktop/latest");
+    expect(latest.status).toBe(200);
+    expect(latest.body.payload).toMatchObject({
+      version: "0.7.3",
+      downloadUrl: "https://ulises.cleiva.dev/api/v1/desktop/appimage",
+    });
+
+    const image = await request(app)
+      .get("/api/v1/desktop/appimage")
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => callback(null, Buffer.concat(chunks)));
+      });
+    expect(image.status).toBe(200);
+    expect(image.headers["content-disposition"]).toContain(
+      'filename="Ulises-0.7.3-x86_64.AppImage"',
+    );
+    expect(Buffer.from(image.body).equals(Buffer.from([5, 6, 7]))).toBe(true);
+  });
 });

@@ -94,6 +94,19 @@ $1buildTypes {`,
 // Limpeza: versões anteriores adicionavam DocumentFile (SAF); agora o plugin
 // usa java.io.File + MANAGE_EXTERNAL_STORAGE.
 gradle = gradle.replace(/\n\s*implementation "androidx\.documentfile:documentfile:[^"]*"/g, "");
+
+// WorkManager para a fila offline de uploads/downloads em background nativo.
+if (!gradle.includes("androidx.work:work-runtime")) {
+  const depAnchor = "implementation project(':capacitor-android')";
+  if (gradle.includes(depAnchor)) {
+    gradle = gradle.replace(
+      depAnchor,
+      `${depAnchor}\n    implementation "androidx.work:work-runtime:2.10.0"`,
+    );
+  } else {
+    console.warn("patch-android: âncora de dependencies não encontrada; WorkManager não adicionado");
+  }
+}
 writeFileSync(gradlePath, gradle);
 
 // Plugin nativo LocalFiles (SAF) — copiado para o projeto gerado.
@@ -105,6 +118,12 @@ if (!existsSync(pluginTemplate)) {
 const javaDir = resolve(ANDROID_DIR, "app/src/main/java/com/ulises/app");
 mkdirSync(javaDir, { recursive: true });
 copyFileSync(pluginTemplate, resolve(javaDir, "LocalFilesPlugin.java"));
+const workerTemplate = resolve(ROOT, "apps/mobile/native/android/BackgroundTransferWorker.java");
+if (existsSync(workerTemplate)) {
+  copyFileSync(workerTemplate, resolve(javaDir, "BackgroundTransferWorker.java"));
+} else {
+  console.warn("patch-android: BackgroundTransferWorker.java não encontrado");
+}
 
 // Regista o plugin no MainActivity (antes do super.onCreate, como o BridgeActivity exige).
 const mainActivityPath = resolve(javaDir, "MainActivity.java");

@@ -211,7 +211,7 @@ abrem no browser do sistema (`@capacitor/browser`); ZIPs/blobs na app são grava
 na cache e abertos na share sheet (`@capacitor/filesystem` + `@capacitor/share`).
 As safe areas Android são tratadas pelo plugin core `SystemBars` (`insetsHandling:
 "css"` + variáveis `--safe-top/--safe-bottom` em `globals.css`). O service worker
-PWA fica desligado dentro da app nativa. A APK v0.6.1 é **Híbrida + offline + PDF in-app (Cloud/Local/Offline) + share sheet + perfil/tema**:
+PWA fica desligado dentro da app nativa. A APK v0.8.0 é **Híbrida + offline + PDF in-app (Cloud/Local/Offline) + share sheet + perfil/tema**:
 o plugin nativo `LocalFiles` (`apps/mobile/native/android/LocalFilesPlugin.java`,
 copiado/registado pelo `patch-android.mjs`) usa **All files access**
 (`MANAGE_EXTERNAL_STORAGE`) para listar automaticamente armazenamento interno e
@@ -232,6 +232,13 @@ No PC: `npm run desktop:build` gera AppImage em
 viewer de PDF local/Cloud. As origens Tauri (`tauri://localhost`,
 `http://tauri.localhost`, `https://tauri.localhost`) têm de estar em
 `CORS_ORIGINS` e no CORS do R2.
+
+### Atualizações desktop
+
+O desktop consulta `GET /api/v1/desktop/latest` e descarrega o AppImage por
+`GET /api/v1/desktop/appimage` (proxy do Express para a release
+`desktop-latest`); não é necessário login GitHub. A fila offline do Android é
+entregue ao WorkManager nativo quando a app vai para segundo plano.
 
 ## Troubleshooting
 

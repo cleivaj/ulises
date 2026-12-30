@@ -117,6 +117,13 @@ export interface AuthConfigDTO {
   registrationEnabled: boolean;
 }
 
+export interface DesktopLatestReleaseDTO {
+  version: string;
+  downloadUrl: string;
+  notes: string | null;
+  publishedAt: string | null;
+}
+
 export interface MobileLatestReleaseDTO {
   version: string;
   /** versionCode Android (monotónico; comparado com App.getInfo().build). */

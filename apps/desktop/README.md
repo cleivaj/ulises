@@ -3,7 +3,7 @@
 App desktop nativa que embrulha **o mesmo export estático do web** (`apps/web/out`)
 com comandos Rust para integração nativa com o sistema de ficheiros — sem UI
 duplicada. Corre em Linux via **AppImage** (o formato de distribuição oficial no desktop; usa o teu launcher/AppImageLauncher), e o código Rust é multi-plataforma.
-Estado: **v0.7.0**.
+Estado: **v0.8.0**.
 
 ## O que faz
 
@@ -25,6 +25,17 @@ Estado: **v0.7.0**.
   `apps/web/src/lib/localFiles.ts` escolhe Capacitor (Android) ou Tauri (desktop).
 - Downloads de blobs (ex.: ZIP de pastas) são gravados em `~/Downloads` pelo
   comando `save_blob_to_downloads`; links externos abrem no browser do sistema.
+
+## Auto-update via Express
+
+A app desktop verifica `GET /api/v1/desktop/latest` ao arrancar, ao ganhar foco
+e a cada 30 min (`DesktopUpdatePrompt`). Se houver versão mais recente, mostra
+um banner com **Download AppImage** que abre
+`https://<domínio>/api/v1/desktop/appimage` no browser do sistema — o Express
+faz proxy/cache da release `desktop-latest` do GitHub, sem login GitHub. O
+`app_version` vem do comando Rust `app_version` (`CARGO_PKG_VERSION`). Depois de
+descarregar, substituir o AppImage em `~/Applications` (ou deixar o
+AppImageLauncher tratar).
 
 ## Compilar localmente (Linux)
 

@@ -54,6 +54,18 @@ export function updateSessionUser(user: UserDTO): void {
   emitSessionChange();
 }
 
+export function updateSessionTokens(token: string, refreshToken: string): void {
+  if (!isBrowser()) return;
+  const session = getSession();
+  if (!session) return;
+  if (session.token === token && session.refreshToken === refreshToken) return;
+  window.localStorage.setItem(
+    AUTH_KEY,
+    JSON.stringify({ ...session, token, refreshToken }),
+  );
+  emitSessionChange();
+}
+
 export function clearSession(): void {
   if (!isBrowser()) return;
   window.localStorage.removeItem(AUTH_KEY);

@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -23,6 +24,11 @@ import android.util.Base64;
 import android.webkit.MimeTypeMap;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.FileProvider;
+import androidx.work.Constraints;
+import androidx.work.ExistingWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.OneTimeWorkRequest;
+import androidx.work.WorkManager;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -1368,6 +1374,122 @@ public class LocalFilesPlugin extends Plugin {
                 }
             }
         });
+    }
+
+    /**
+     * Entrega a fila offline (uploads/downloads) ao WorkManager nativo, que
+     * corre em background mesmo com a app fechada. Guarda também os tokens
+     * atuais para o Worker renovar sessão quando necessário.
+     */
+    @PluginMethod
+    public void startBackgroundTransfers(PluginCall call) {
+        String apiUrl = call.getString("apiUrl");
+        String token = call.getString("token");
+        String refreshToken = call.getString("refreshToken");
+        String workspaceId = call.getString("workspaceId");
+        JSArray uploadJobs = call.getArray("uploadJobs");
+        JSArray downloadJobs = call.getArray("downloadJobs");
+        if (apiUrl == null || token == null || workspaceId == null) {
+            call.reject("apiUrl, token and workspaceId are required");
+            return;
+        }
+        int uploadCount = uploadJobs != null ? uploadJobs.length() : 0;
+        int downloadCount = downloadJobs != null ? downloadJobs.length() : 0;
+        if (uploadCount == 0 && downloadCount == 0) {
+            JSObject result = new JSObject();
+            result.put("started", false);
+            call.resolve(result);
+            return;
+        }
+        try {
+            SharedPreferences prefs = getContext()
+                .getSharedPreferences(BackgroundTransferWorker.PREFS, Context.MODE_PRIVATE);
+            prefs
+                .edit()
+                .putString("api_url", apiUrl)
+                .putString("token", token)
+                .putString("refresh_token", refreshToken != null ? refreshToken : "")
+                .putString("workspace_id", workspaceId)
+                .putString("upload_jobs", uploadJobs != null ? uploadJobs.toString() : "[]")
+                .putString("download_jobs", downloadJobs != null ? downloadJobs.toString() : "[]")
+                .putBoolean("running", true)
+                .putBoolean("session_active", true)
+                .commit();
+            Constraints constraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build();
+            OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(
+                BackgroundTransferWorker.class
+            )
+                .setConstraints(constraints)
+                .build();
+            WorkManager.getInstance(getContext())
+                .enqueueUniqueWork(
+                    BackgroundTransferWorker.WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                );
+            JSObject result = new JSObject();
+            result.put("started", true);
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Could not start background transfers: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Estado da fila nativa: se o Worker ainda corre devolve running=true sem
+     * consumir; quando terminou devolve os jobs restantes (se algum falhou) e
+     * limpa a fila nativa para o JS os reassumir.
+     */
+    @PluginMethod
+    public void recoverBackgroundTransfers(PluginCall call) {
+        try {
+            SharedPreferences prefs = getContext()
+                .getSharedPreferences(BackgroundTransferWorker.PREFS, Context.MODE_PRIVATE);
+            boolean running = prefs.getBoolean("running", false);
+            JSObject result = new JSObject();
+            result.put("running", running);
+            result.put("token", prefs.getString("token", ""));
+            result.put("refreshToken", prefs.getString("refresh_token", ""));
+            if (running) {
+                result.put("uploadJobs", new JSArray());
+                result.put("downloadJobs", new JSArray());
+            } else {
+                JSArray uploads = new JSArray();
+                JSArray downloads = new JSArray();
+                try {
+                    uploads = new JSArray(prefs.getString("upload_jobs", "[]"));
+                } catch (Exception ignored) {}
+                try {
+                    downloads = new JSArray(prefs.getString("download_jobs", "[]"));
+                } catch (Exception ignored) {}
+                result.put("uploadJobs", uploads);
+                result.put("downloadJobs", downloads);
+                prefs
+                    .edit()
+                    .putString("upload_jobs", "[]")
+                    .putString("download_jobs", "[]")
+                    .putBoolean("running", false)
+                    .putBoolean("session_active", false)
+                    .apply();
+            }
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Could not read background transfers: " + e.getMessage());
+        }
+    }
+
+    /** Apenas devolve os tokens atuais guardados pelo Worker (para sync no arranque). */
+    @PluginMethod
+    public void syncBackgroundSession(PluginCall call) {
+        SharedPreferences prefs = getContext()
+            .getSharedPreferences(BackgroundTransferWorker.PREFS, Context.MODE_PRIVATE);
+        boolean active = prefs.getBoolean("session_active", false);
+        JSObject result = new JSObject();
+        result.put("token", active ? prefs.getString("token", "") : "");
+        result.put("refreshToken", active ? prefs.getString("refresh_token", "") : "");
+        call.resolve(result);
     }
 
     /**

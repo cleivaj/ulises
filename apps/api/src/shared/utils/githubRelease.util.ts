@@ -1,4 +1,5 @@
-import type { MobileLatestReleaseDTO } from "@ulises/shared";
+import type { DesktopLatestReleaseDTO, MobileLatestReleaseDTO } from "@ulises/shared";
+import { Readable } from "node:stream";
 import { getFrontUrl } from "./frontUrl.util";
 
 interface CacheEntry {
@@ -127,4 +128,86 @@ export async function getLatestAndroidApk(): Promise<AndroidApkFile> {
     data,
   };
   return apkCache;
+}
+
+// ---------- Desktop (Tauri AppImage) ----------
+
+interface DesktopCacheEntry {
+  data: DesktopLatestReleaseDTO;
+  assetUrl: string;
+  expiresAt: number;
+}
+
+let desktopCache: DesktopCacheEntry | null = null;
+
+export async function getLatestDesktopRelease(): Promise<DesktopLatestReleaseDTO> {
+  const now = Date.now();
+  if (desktopCache && desktopCache.expiresAt > now) return desktopCache.data;
+  try {
+    return await fetchLatestDesktopRelease(now);
+  } catch (error) {
+    if (desktopCache) return desktopCache.data;
+    throw error;
+  }
+}
+
+async function fetchLatestDesktopRelease(now: number): Promise<DesktopLatestReleaseDTO> {
+  const repo = process.env.MOBILE_RELEASE_REPO || "cleivaj/ulises";
+  const tag = process.env.DESKTOP_RELEASE_TAG || "desktop-latest";
+  const base = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}`;
+  const metaRes = await fetch(`${base}/latest.json`, {
+    headers: { Accept: "application/json", "User-Agent": "ulises-api" },
+    redirect: "follow",
+  });
+  if (!metaRes.ok) {
+    throw new Error(`Desktop release metadata lookup failed (${metaRes.status})`);
+  }
+  const meta = (await metaRes.json()) as {
+    version?: string;
+    publishedAt?: string | null;
+    assets?: { appimage?: string };
+  };
+  if (!meta.version) throw new Error("Invalid desktop latest.json");
+  const assetName = meta.assets?.appimage || "Ulises-Linux.AppImage";
+  const data: DesktopLatestReleaseDTO = {
+    version: String(meta.version),
+    downloadUrl: `${getFrontUrl()}/api/v1/desktop/appimage`,
+    notes: `Ulises Desktop AppImage v${meta.version}`,
+    publishedAt: meta.publishedAt ?? null,
+  };
+  desktopCache = { data, assetUrl: `${base}/${assetName}`, expiresAt: now + CACHE_TTL_MS };
+  return data;
+}
+
+export interface DesktopAppImageStream {
+  stream: Readable;
+  fileName: string;
+  contentLength: string | null;
+}
+
+export async function getLatestDesktopAppImageStream(): Promise<DesktopAppImageStream> {
+  let release: DesktopLatestReleaseDTO;
+  try {
+    release = await getLatestDesktopRelease();
+  } catch (error) {
+    if (!desktopCache) throw error;
+    release = desktopCache.data;
+  }
+  const assetUrl = desktopCache?.assetUrl;
+  if (!assetUrl) throw new Error("Desktop release asset not available");
+  const upstream = await fetch(assetUrl, {
+    redirect: "follow",
+    headers: {
+      Accept: "application/octet-stream",
+      "User-Agent": "ulises-api",
+    },
+  });
+  if (!upstream.ok || !upstream.body) {
+    throw new Error(`Desktop AppImage download failed (${upstream.status})`);
+  }
+  return {
+    stream: Readable.fromWeb(upstream.body as never),
+    fileName: `Ulises-${release.version}-x86_64.AppImage`,
+    contentLength: upstream.headers.get("content-length"),
+  };
 }

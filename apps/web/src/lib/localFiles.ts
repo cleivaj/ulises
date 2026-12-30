@@ -86,6 +86,22 @@ interface NativeLocalFilesPlugin {
     height: number;
     pageCount: number;
   }>;
+  startBackgroundTransfers(options: {
+    apiUrl: string;
+    token: string;
+    refreshToken?: string;
+    workspaceId: string;
+    uploadJobs: unknown[];
+    downloadJobs: unknown[];
+  }): Promise<{ started: boolean }>;
+  recoverBackgroundTransfers(): Promise<{
+    running: boolean;
+    token: string;
+    refreshToken: string;
+    uploadJobs: unknown[];
+    downloadJobs: unknown[];
+  }>;
+  syncBackgroundSession(): Promise<{ token: string; refreshToken: string }>;
 }
 
 const NativeLocalFiles = registerPlugin<NativeLocalFilesPlugin>("LocalFiles");
@@ -344,6 +360,57 @@ export const localFiles = {
       width: Number(result.width ?? 0),
       height: Number(result.height ?? 0),
       pageCount: Number(result.pageCount ?? 0),
+    };
+  },
+
+  async startBackgroundTransfers(options: {
+    apiUrl: string;
+    token: string;
+    refreshToken?: string;
+    workspaceId: string;
+    uploadJobs: unknown[];
+    downloadJobs: unknown[];
+  }): Promise<boolean> {
+    requireAvailable();
+    if (isTauriPlatform()) return false;
+    const result = await NativeLocalFiles.startBackgroundTransfers(options);
+    return Boolean(result.started);
+  },
+
+  async recoverBackgroundTransfers(): Promise<{
+    running: boolean;
+    token: string;
+    refreshToken: string;
+    uploadJobs: unknown[];
+    downloadJobs: unknown[];
+  }> {
+    if (!isLocalFilesAvailable() || isTauriPlatform()) {
+      return {
+        running: false,
+        token: "",
+        refreshToken: "",
+        uploadJobs: [],
+        downloadJobs: [],
+      };
+    }
+    const result = await NativeLocalFiles.recoverBackgroundTransfers();
+    return {
+      running: Boolean(result.running),
+      token: String(result.token ?? ""),
+      refreshToken: String(result.refreshToken ?? ""),
+      uploadJobs: Array.isArray(result.uploadJobs) ? result.uploadJobs : [],
+      downloadJobs: Array.isArray(result.downloadJobs) ? result.downloadJobs : [],
+    };
+  },
+
+  async syncBackgroundSession(): Promise<{ token: string; refreshToken: string }> {
+    if (!isLocalFilesAvailable() || isTauriPlatform()) {
+      return { token: "", refreshToken: "" };
+    }
+    const result = await NativeLocalFiles.syncBackgroundSession();
+    return {
+      token: String(result.token ?? ""),
+      refreshToken: String(result.refreshToken ?? ""),
     };
   },
 

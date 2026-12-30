@@ -130,7 +130,9 @@ Phase 1 is complete. Shipped across milestones:
       manager where Android/OEM allows
 - [x] Mobile offline cache/pin (pinned files/folders in app-private storage,
       offline viewer in sidebar, offline upload/download persistent queues)
-- [ ] Mobile background folder backup/background native transfers (pending by request)
+- [x] Mobile background native transfers (WorkManager queue with token refresh)
+- [x] Desktop auto-update check via Express (`/desktop/latest` + `/desktop/appimage`)
+- [ ] Mobile automatic folder backup (pending by request)
 
 ## Phase 2 — Sync & desktop
 

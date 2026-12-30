@@ -296,6 +296,10 @@ export function addQueuedUploadJob(
   return job;
 }
 
+export function setQueuedUploadJobs(jobs: QueuedUploadJob[]): void {
+  writeJson(UPLOAD_QUEUE_KEY, jobs);
+}
+
 export function removeQueuedUploadJob(id: string): void {
   writeJson(
     UPLOAD_QUEUE_KEY,
@@ -323,6 +327,10 @@ export function addQueuedDownloadJob(
   };
   writeJson(DOWNLOAD_QUEUE_KEY, [...getQueuedDownloadJobs(), job]);
   return job;
+}
+
+export function setQueuedDownloadJobs(jobs: QueuedDownloadJob[]): void {
+  writeJson(DOWNLOAD_QUEUE_KEY, jobs);
 }
 
 export function removeQueuedDownloadJob(id: string): void {

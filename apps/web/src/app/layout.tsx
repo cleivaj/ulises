@@ -4,6 +4,7 @@ import "./globals.css";
 import { AuthProvider } from "@/components/AuthProvider";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { MobileUpdatePrompt } from "@/components/MobileUpdatePrompt";
+import { DesktopUpdatePrompt } from "@/components/DesktopUpdatePrompt";
 
 export const metadata: Metadata = {
   title: "Ulises — Personal Cloud",
@@ -45,6 +46,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <AuthProvider>{children}</AuthProvider>
         <ServiceWorkerRegister />
         <MobileUpdatePrompt />
+        <DesktopUpdatePrompt />
       </body>
     </html>
   );

@@ -18,8 +18,10 @@ import {
   getWorkspaceId,
   setSession,
   setWorkspaceId,
+  updateSessionTokens,
   updateSessionUser,
 } from "@/lib/session";
+import { localFiles } from "@/lib/localFiles";
 
 interface RegisterInput {
   name: string;
@@ -73,9 +75,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const session = getSession();
+      let session = getSession();
       if (session) {
         if (!cancelled) setUser(session.user);
+        if (localFiles.available()) {
+          try {
+            const background = await localFiles.syncBackgroundSession();
+            if (
+              background.token &&
+              background.refreshToken &&
+              (background.token !== session.token ||
+                background.refreshToken !== session.refreshToken)
+            ) {
+              updateSessionTokens(background.token, background.refreshToken);
+              session = getSession() ?? session;
+            }
+          } catch {
+            // sem sessão nativa: segue com a sessão local
+          }
+        }
         try {
           const list = await apiFetch<WorkspaceDTO[]>("/workspaces", { workspace: false });
           if (!cancelled) applyWorkspaces(list);
