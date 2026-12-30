@@ -16,9 +16,11 @@ import { PresignUploadPartsUseCase } from "../../application/useCases/PresignUpl
 import { GetUploadStatusUseCase } from "../../application/useCases/GetUploadStatus.useCase";
 import { AbortUploadUseCase } from "../../application/useCases/AbortUpload.useCase";
 import { CompleteUploadUseCase } from "../../application/useCases/CompleteUpload.useCase";
+import { UploadContentUseCase } from "../../application/useCases/UploadContent.useCase";
 import { GetDownloadUrlUseCase } from "../../application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../application/useCases/ListFileVersions.useCase";
 import { GetPreviewUrlUseCase } from "../../application/useCases/GetPreviewUrl.useCase";
+import { GetPreviewContentUseCase } from "../../application/useCases/GetPreviewContent.useCase";
 import { GetThumbnailUseCase } from "../../application/useCases/GetThumbnail.useCase";
 import { GetFolderZipUseCase } from "../../application/useCases/GetFolderZip.useCase";
 import { CreateShareLinkUseCase } from "../../application/useCases/share/CreateShareLink.useCase";
@@ -76,6 +78,9 @@ export class FilesystemController {
     @inject(TOKENS.CompleteUploadUseCase)
     private readonly completeUploadUseCase: CompleteUploadUseCase,
 
+    @inject(TOKENS.UploadContentUseCase)
+    private readonly uploadContentUseCase: UploadContentUseCase,
+
     @inject(TOKENS.GetDownloadUrlUseCase)
     private readonly getDownloadUrlUseCase: GetDownloadUrlUseCase,
 
@@ -84,6 +89,9 @@ export class FilesystemController {
 
     @inject(TOKENS.GetPreviewUrlUseCase)
     private readonly getPreviewUrlUseCase: GetPreviewUrlUseCase,
+
+    @inject(TOKENS.GetPreviewContentUseCase)
+    private readonly getPreviewContentUseCase: GetPreviewContentUseCase,
 
     @inject(TOKENS.GetThumbnailUseCase)
     private readonly getThumbnailUseCase: GetThumbnailUseCase,
@@ -297,6 +305,44 @@ export class FilesystemController {
     }
   };
 
+  public readonly uploadContent: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      await this.uploadContentUseCase.uploadSingle({
+        uploadId: req.params.uploadId as string,
+        body,
+      });
+      res.status(200).json({
+        message: "Upload content stored",
+        payload: { uploadId: req.params.uploadId, uploaded: true },
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly uploadPartContent: RequestHandler = async (
+    req,
+    res,
+    next,
+  ): Promise<void> => {
+    try {
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const partNumber = Number(req.params.partNumber);
+      await this.uploadContentUseCase.uploadPart({
+        uploadId: req.params.uploadId as string,
+        partNumber,
+        body,
+      });
+      res.status(200).json({
+        message: "Upload part stored",
+        payload: { uploadId: req.params.uploadId, partNumber, uploaded: true },
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   public readonly download: RequestHandler = async (req, res, next): Promise<void> => {
     try {
       const payload = await this.getDownloadUrlUseCase.execute({
@@ -325,6 +371,26 @@ export class FilesystemController {
         id: req.params.id as string,
       });
       res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly previewContent: RequestHandler = async (req, res, next): Promise<void> => {
+    try {
+      const content = await this.getPreviewContentUseCase.execute(
+        req.params.id as string,
+      );
+      const safeName = content.fileName.replace(/["\\\r\n]/g, "_");
+      res.status(200);
+      res.setHeader("Content-Type", content.mimeType);
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+      );
+      res.setHeader("Cache-Control", "no-store");
+      content.stream.on("error", () => res.destroy());
+      content.stream.pipe(res);
     } catch (error) {
       next(error);
     }

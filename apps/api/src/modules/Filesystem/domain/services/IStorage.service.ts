@@ -57,6 +57,13 @@ export interface IStorageService {
     uploadId: string,
     partNumber: number,
   ): Promise<PresignedUploadUrl>;
+  /** Upload server-side de uma parte (fallback sem CORS para WebViews nativas). */
+  uploadMultipartPart(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    body: Buffer,
+  ): Promise<void>;
   listMultipartParts(key: string, uploadId: string): Promise<StoredMultipartPart[]>;
   completeMultipartUpload(
     key: string,

@@ -25,9 +25,11 @@ import { PresignUploadPartsUseCase } from "../../../modules/Filesystem/applicati
 import { GetUploadStatusUseCase } from "../../../modules/Filesystem/application/useCases/GetUploadStatus.useCase";
 import { AbortUploadUseCase } from "../../../modules/Filesystem/application/useCases/AbortUpload.useCase";
 import { CompleteUploadUseCase } from "../../../modules/Filesystem/application/useCases/CompleteUpload.useCase";
+import { UploadContentUseCase } from "../../../modules/Filesystem/application/useCases/UploadContent.useCase";
 import { GetDownloadUrlUseCase } from "../../../modules/Filesystem/application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../../modules/Filesystem/application/useCases/ListFileVersions.useCase";
 import { GetPreviewUrlUseCase } from "../../../modules/Filesystem/application/useCases/GetPreviewUrl.useCase";
+import { GetPreviewContentUseCase } from "../../../modules/Filesystem/application/useCases/GetPreviewContent.useCase";
 import { GetThumbnailUseCase } from "../../../modules/Filesystem/application/useCases/GetThumbnail.useCase";
 import { GetFolderZipUseCase } from "../../../modules/Filesystem/application/useCases/GetFolderZip.useCase";
 import { CreateShareLinkUseCase } from "../../../modules/Filesystem/application/useCases/share/CreateShareLink.useCase";
@@ -100,6 +102,7 @@ export function setupFilesystemContainer(): void {
   );
   container.register(FILESYSTEM_TOKENS.AbortUploadUseCase, AbortUploadUseCase);
   container.register(FILESYSTEM_TOKENS.CompleteUploadUseCase, CompleteUploadUseCase);
+  container.register(FILESYSTEM_TOKENS.UploadContentUseCase, UploadContentUseCase);
   container.register(
     FILESYSTEM_TOKENS.GetDownloadUrlUseCase,
     GetDownloadUrlUseCase,
@@ -109,6 +112,10 @@ export function setupFilesystemContainer(): void {
     ListFileVersionsUseCase,
   );
   container.register(FILESYSTEM_TOKENS.GetPreviewUrlUseCase, GetPreviewUrlUseCase);
+  container.register(
+    FILESYSTEM_TOKENS.GetPreviewContentUseCase,
+    GetPreviewContentUseCase,
+  );
   container.register(FILESYSTEM_TOKENS.GetThumbnailUseCase, GetThumbnailUseCase);
   container.register(FILESYSTEM_TOKENS.GetFolderZipUseCase, GetFolderZipUseCase);
 

@@ -87,11 +87,17 @@ import {
   apiFetch,
   downloadFromApi,
   getErrorMessage,
+  putBlobToApi,
   putToPresignedUrl,
   sha256OfFile,
 } from "@/lib/api";
 import { formatBytes, formatDate, initials, localId } from "@/lib/format";
-import { nativePlatform, openDownloadUrl, setSystemBarsStyle } from "@/lib/platform";
+import {
+  isTauriPlatform,
+  nativePlatform,
+  openDownloadUrl,
+  setSystemBarsStyle,
+} from "@/lib/platform";
 import { getSession, getWorkspaceId, updateSessionTokens } from "@/lib/session";
 import {
   isLocalFilesAvailable,
@@ -845,6 +851,9 @@ export function Explorer() {
     target: UploadTarget,
   ): Promise<boolean> => {
     const control = ensureControl(taskId);
+    // WebViews nativas (Android/Tauri) não têm o CORS do bucket R2 garantido
+    // (origens tauri://localhost, https://localhost); os bytes vão pela API.
+    const proxyFileUpload = nativePlatform() !== "web" || isTauriPlatform();
     uploadRetryRef.current.set(taskId, { source, target });
     patchUpload(taskId, { status: "uploading", error: undefined });
 
@@ -896,19 +905,28 @@ export function Explorer() {
         patchUpload(taskId, { mode: presign.mode });
 
         if (presign.mode === "SINGLE") {
-          if (!presign.uploadUrl) throw new Error("Storage did not return an upload URL");
           if (source.kind === "file" && source.file) {
-            await putToPresignedUrl(
-              presign.uploadUrl,
-              presign.headers,
-              source.file,
-              (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
-            );
+            if (proxyFileUpload) {
+              await putBlobToApi(
+                `/files/upload/${session.uploadId}/content`,
+                source.file,
+                (fraction) =>
+                  patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
+              );
+            } else {
+              await putToPresignedUrl(
+                presign.uploadUrl as string,
+                presign.headers,
+                source.file,
+                (fraction) => patchUpload(taskId, { progress: Math.min(fraction, 0.95) }),
+              );
+            }
           } else {
+            if (!presign.uploadUrl) throw new Error("Storage did not return an upload URL");
             patchUpload(taskId, { progress: 0.1 });
             await localFiles.uploadToUrl({
               uri: source.uri ?? "",
-              url: presign.uploadUrl,
+              url: presign.uploadUrl as string,
               headers: presign.headers,
               offset: 0,
               length: source.size,
@@ -983,14 +1001,22 @@ export function Explorer() {
             const length = end - start;
             if (source.kind === "file" && source.file) {
               const slice = source.file.slice(start, end);
-              await putToPresignedUrl(part.url, part.headers, slice, (fraction) =>
+              const onProgress = (fraction: number) =>
                 patchUpload(taskId, {
                   progress: Math.min(
                     0.95,
                     (uploadedBytes() + fraction * slice.size) / source.size,
                   ),
-                }),
-              );
+                });
+              if (proxyFileUpload) {
+                await putBlobToApi(
+                  `/files/upload/${session.uploadId}/parts/${part.partNumber}`,
+                  slice,
+                  onProgress,
+                );
+              } else {
+                await putToPresignedUrl(part.url, part.headers, slice, onProgress);
+              }
             } else {
               patchUpload(taskId, {
                 progress: Math.min(0.95, uploadedBytes() / source.size),
@@ -1813,7 +1839,7 @@ export function Explorer() {
     return (
       <div
         key={item.id}
-        className="group flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 transition hover:bg-slate-50/80"
+        className="group flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 transition hover:bg-slate-50/80 sm:gap-y-1.5 sm:px-4"
       >
         <button
           type="button"
@@ -1839,7 +1865,7 @@ export function Explorer() {
           <p className="text-[11px] text-slate-400">{metaSecondary}</p>
         </div>
 
-        <div className="flex w-full shrink-0 items-center justify-end gap-0.5 sm:w-auto">
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-0.5 sm:w-auto sm:flex-nowrap">
           {renderActions(item)}
         </div>
       </div>
@@ -2432,7 +2458,7 @@ export function Explorer() {
         queuedDownloadJobs.length > 0 ||
         nativeBackgroundRunning) && (
         <div
-          className="fixed right-4 z-40 w-[min(22rem,calc(100vw-2rem))] animate-scale-in rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"
+          className="fixed inset-x-3 z-40 mx-auto w-auto max-w-[22rem] animate-scale-in rounded-2xl border border-slate-200 bg-white p-3 shadow-xl sm:inset-x-auto sm:right-4 sm:mx-0 sm:w-[min(22rem,calc(100vw-2rem))]"
           style={{ bottom: "calc(1rem + var(--safe-bottom))" }}
         >
           <div className="mb-2 flex items-center justify-between px-1">

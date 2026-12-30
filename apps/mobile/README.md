@@ -260,6 +260,15 @@ Para distribuição/atualizações estáveis usar a keystore de release descrita
   o WorkManager continua. Sem foreground service/notificação obrigatória
   (WorkManager persistente com constraint `NetworkType.CONNECTED`).
 
+## Uploads em WebView nativa
+
+Como o CORS do bucket para origens Capacitor/Tauri não é confiável, os uploads
+feitos a partir do seletor de ficheiros da WebView (Android e desktop Tauri)
+passam pela API (`PUT /api/v1/files/upload/:uploadId/content` ou
+`/parts/:partNumber`) em vez do PUT direto ao R2. O worker nativo de background
+e o separador Local continuam a usar PUT direto (HttpURLConnection não tem
+CORS). O preview de texto usa `GET /api/v1/files/:id/content`.
+
 ## Próximos passos (planeado)
 
 - Backup automático de pastas (ficou pendente por opção).

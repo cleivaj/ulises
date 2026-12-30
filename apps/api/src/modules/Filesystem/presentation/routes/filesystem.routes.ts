@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { raw, Router } from "express";
 import { getFilesystemController } from "../../../../shared/container/controllers";
 import { authenticate } from "../../../../shared/middleware/authenticate.middleware";
 import { requireWorkspace } from "../../../../shared/middleware/tenant.middleware";
@@ -22,6 +22,7 @@ import {
   ShareIdParamSchema,
   UpdateEntrySchema,
   UploadIdParamSchema,
+  UploadPartParamSchema,
 } from "../schemas/Filesystem.schema";
 
 const router = Router();
@@ -30,10 +31,10 @@ const controller = getFilesystemController();
 router.use(authenticate, requireWorkspace);
 
 // Uploads (presign/partes/complete/abort): limite generoso por IP para travar
-// abuso sem perturbar uploads multipart (que pedem partes em lotes de 50).
+// abuso sem perturbar uploads multipart (lotes de 50 ou upload proxy por parte).
 const uploadLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 600,
+  max: 2000,
   name: "upload",
 });
 
@@ -63,6 +64,20 @@ router.post(
   validateBody(PresignUploadPartsSchema),
   controller.presignUploadParts,
 );
+router.put(
+  "/upload/:uploadId/content",
+  uploadLimiter,
+  validateParams(UploadIdParamSchema),
+  raw({ type: () => true, limit: "9mb" }),
+  controller.uploadContent,
+);
+router.put(
+  "/upload/:uploadId/parts/:partNumber",
+  uploadLimiter,
+  validateParams(UploadPartParamSchema),
+  raw({ type: () => true, limit: "9mb" }),
+  controller.uploadPartContent,
+);
 router.get(
   "/upload/:uploadId",
   validateParams(UploadIdParamSchema),
@@ -77,6 +92,7 @@ router.delete(
 
 router.get("/:id/download", validateParams(IdParamSchema), controller.download);
 router.get("/:id/preview", validateParams(IdParamSchema), controller.preview);
+router.get("/:id/content", validateParams(IdParamSchema), controller.previewContent);
 router.get("/:id/thumbnail", validateParams(IdParamSchema), controller.thumbnail);
 router.get("/:id/zip", validateParams(IdParamSchema), controller.downloadZip);
 router.get("/:id/versions", validateParams(IdParamSchema), controller.listVersions);

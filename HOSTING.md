@@ -233,6 +233,13 @@ viewer de PDF local/Cloud. As origens Tauri (`tauri://localhost`,
 `http://tauri.localhost`, `https://tauri.localhost`) têm de estar em
 `CORS_ORIGINS` e no CORS do R2.
 
+### Uploads em WebViews nativas
+
+APK Android e app desktop Tauri enviam ficheiros via proxy autenticado da API
+(`PUT /files/upload/:uploadId/content` e `/parts/:partNumber`), porque o CORS
+do R2 só está efetivo para `https://ulises.cleiva.dev`. Preview de texto usa
+`GET /files/:id/content`. No browser web o PUT direto ao R2 mantém-se.
+
 ### Atualizações desktop
 
 O desktop consulta `GET /api/v1/desktop/latest` e descarrega o AppImage por

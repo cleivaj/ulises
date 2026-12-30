@@ -1,6 +1,6 @@
 {
   "name": "@ulises/api",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "description": "Ulises API — Express + TypeScript + DDD",
   "main": "dist/index.js",

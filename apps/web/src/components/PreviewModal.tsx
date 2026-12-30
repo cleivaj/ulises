@@ -3,7 +3,7 @@
 import { Download, FileQuestion, Loader2, Share } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FileEntryDTO, PreviewUrlDTO } from "@ulises/shared";
-import { apiFetch, getErrorMessage } from "@/lib/api";
+import { apiFetch, apiFetchText, getErrorMessage } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { isNativePlatform, isTauriPlatform, openPreviewUrl } from "@/lib/platform";
 import { btnPrimary, btnSecondary } from "@/lib/styles";
@@ -98,9 +98,7 @@ export function PreviewModal({
         if (classify(file) === "text") {
           setTextLoading(true);
           try {
-            const res = await fetch(data.url);
-            if (!res.ok) throw new Error(`Storage returned HTTP ${res.status}`);
-            const raw = await res.text();
+            const raw = await apiFetchText(`/files/${file.id}/content`);
             if (cancelled) return;
             setText(raw.length > MAX_TEXT_PREVIEW_CHARS ? raw.slice(0, MAX_TEXT_PREVIEW_CHARS) : raw);
           } catch (err) {
@@ -145,20 +143,20 @@ export function PreviewModal({
         </div>
       ) : url && file ? (
         <div>
-          <div className="flex min-h-[12rem] items-center justify-center rounded-xl bg-slate-50 p-2">
+          <div className="flex min-h-[10rem] items-center justify-center rounded-xl bg-slate-50 p-1.5 sm:min-h-[12rem] sm:p-2">
             {kind === "image" && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={url}
                 alt={file.name}
-                className="max-h-[68vh] max-w-full rounded-lg object-contain"
+                className="max-h-[52dvh] max-w-full rounded-lg object-contain sm:max-h-[68vh]"
               />
             )}
             {kind === "video" && (
               <video
                 src={url}
                 controls
-                className="max-h-[68vh] w-full rounded-lg bg-black"
+                className="max-h-[52dvh] w-full rounded-lg bg-black sm:max-h-[68vh]"
               >
                 Your browser cannot play this video.
               </video>
@@ -182,7 +180,7 @@ export function PreviewModal({
                 <iframe
                   src={url}
                   title={file.name}
-                  className="h-[68vh] w-full rounded-lg border border-slate-200 bg-white"
+                  className="h-[52dvh] w-full rounded-lg border border-slate-200 bg-white sm:h-[68vh]"
                 />
               ))}
             {kind === "text" &&
@@ -193,7 +191,7 @@ export function PreviewModal({
               ) : textError ? (
                 <p className="max-w-md px-4 py-10 text-center text-sm text-slate-500">{textError}</p>
               ) : (
-                <pre className="max-h-[68vh] w-full overflow-auto rounded-lg bg-slate-950 p-4 text-left text-xs leading-relaxed text-slate-100">
+                <pre className="max-h-[52dvh] w-full overflow-auto rounded-lg bg-slate-950 p-4 text-left text-xs leading-relaxed text-slate-100 sm:max-h-[68vh]">
                   <code>{text ?? ""}</code>
                 </pre>
               ))}
@@ -211,7 +209,7 @@ export function PreviewModal({
             )}
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 sm:mt-4 sm:gap-3">
             <p className="min-w-0 truncate text-xs text-slate-500">
               {formatBytes(file.size)}
               {file.mimeType ? ` · ${file.mimeType}` : ""}
@@ -219,7 +217,7 @@ export function PreviewModal({
                 ? " · preview truncated"
                 : ""}
             </p>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
               {onShare && (
                 <button
                   type="button"

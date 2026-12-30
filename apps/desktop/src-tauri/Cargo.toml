@@ -1,6 +1,6 @@
 [package]
 name = "ulises-desktop"
-version = "0.8.0"
+version = "0.8.1"
 description = "Ulises personal cloud & file explorer (desktop)"
 authors = ["César Leiva"]
 edition = "2021"

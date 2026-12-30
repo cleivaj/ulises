@@ -70,6 +70,11 @@ export const UploadIdParamSchema = z.object({
   uploadId: Uuid,
 });
 
+export const UploadPartParamSchema = z.object({
+  uploadId: Uuid,
+  partNumber: z.coerce.number().int().min(1).max(MULTIPART_MAX_PARTS),
+});
+
 export const PresignUploadPartsSchema = z.object({
   partNumbers: z
     .array(z.number().int().min(1).max(MULTIPART_MAX_PARTS))

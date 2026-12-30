@@ -188,6 +188,23 @@ export class S3StorageService implements IStorageService {
     return { url, method: "PUT", headers: {}, expiresIn: UPLOAD_URL_TTL_SECONDS };
   }
 
+  async uploadMultipartPart(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    body: Buffer,
+  ): Promise<void> {
+    await this.client.send(
+      new UploadPartCommand({
+        Bucket: this.bucket,
+        Key: key,
+        UploadId: uploadId,
+        PartNumber: partNumber,
+        Body: body,
+      }),
+    );
+  }
+
   async listMultipartParts(key: string, uploadId: string): Promise<StoredMultipartPart[]> {
     const parts: StoredMultipartPart[] = [];
     let marker: string | undefined;

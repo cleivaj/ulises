@@ -221,6 +221,84 @@ export async function downloadFromApi(path: string, fallbackName: string): Promi
   await triggerBlobDownload(blob, fileName);
 }
 
+/** Lê texto de um endpoint autenticado da API (preview inline sem CORS do R2). */
+export async function apiFetchText(path: string): Promise<string> {
+  const res = await fetchWithRefresh(path, {
+    method: "GET",
+    headers: () => buildHeaders({ auth: true, workspace: true, json: false }),
+    auth: true,
+  });
+  if (!res.ok) {
+    const errorEnvelope = await readErrorEnvelope(res);
+    throw new ApiError(
+      errorEnvelope?.message || `Request failed (${res.status})`,
+      res.status,
+      errorEnvelope?.errorCode ?? null,
+    );
+  }
+  return res.text();
+}
+
+/**
+ * PUT de bytes para a API (proxy de upload). Evita CORS do bucket R2 em
+ * WebViews nativas (Android/Tauri); usa XHR para manter o progresso.
+ */
+export function putBlobToApi(
+  path: string,
+  body: Blob,
+  onProgress?: (fraction: number) => void,
+): Promise<void> {
+  const attempt = (retry: boolean): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", `${API_URL}${path}`);
+      const headers = buildHeaders({
+        auth: true,
+        workspace: true,
+        json: false,
+        extra: { "Content-Type": "application/octet-stream" },
+      });
+      for (const [key, value] of Object.entries(headers)) {
+        xhr.setRequestHeader(key, value);
+      }
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          onProgress(event.loaded / event.total);
+        }
+      };
+      xhr.onload = async () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve();
+          return;
+        }
+        if (xhr.status === 401 && retry) {
+          const refreshed = await refreshSession();
+          if (!refreshed) {
+            clearSession();
+            redirectToLogin();
+            reject(new ApiError("Session expired", 401, "INVALID_TOKEN"));
+            return;
+          }
+          attempt(false).then(resolve, reject);
+          return;
+        }
+        let message = `Upload failed (HTTP ${xhr.status})`;
+        try {
+          const json = JSON.parse(xhr.responseText) as { message?: string };
+          if (json?.message) message = json.message;
+        } catch {
+          // resposta não-JSON
+        }
+        reject(new ApiError(message, xhr.status));
+      };
+      xhr.onerror = () =>
+        reject(new ApiError("Network error while uploading to server", 0));
+      xhr.onabort = () => reject(new ApiError("Upload cancelled", 0));
+      xhr.send(body);
+    });
+  return attempt(true);
+}
+
 /** PUT direto para o URL pré-assinado do storage, com progresso (XHR). */
 export function putToPresignedUrl(
   url: string,

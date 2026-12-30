@@ -248,7 +248,7 @@ export function LocalFolderPicker({
 
       {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
 
-      <div className="mt-4 flex items-center justify-end gap-2">
+      <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
         <button type="button" onClick={onClose} disabled={busy} className={btnSecondary}>
           Cancel
         </button>

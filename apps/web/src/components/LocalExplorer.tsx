@@ -907,7 +907,7 @@ export function LocalExplorer({
                   </span>
                 </button>
 
-                <div className="flex shrink-0 items-center gap-0.5">
+                <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-0.5">
                   {isZip && currentUri && (
                     <button
                       type="button"
