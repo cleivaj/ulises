@@ -2,6 +2,7 @@ import { inject, injectable } from "tsyringe";
 import { TOKENS } from "../../../../shared/container/tokens";
 import { requireTenantContext } from "../../../../shared/context/tenant.context";
 import { IWorkspaceMemberRepository } from "../../domain/repositories/IWorkspaceMember.repository";
+import { IFolderShareRepository } from "../../../Filesystem/domain/repositories/IFolderShare.repository";
 import {
   InsufficientRoleError,
   LastOwnerError,
@@ -18,6 +19,9 @@ export class RemoveMemberUseCase {
   constructor(
     @inject(TOKENS.IWorkspaceMemberRepository)
     private readonly memberRepository: IWorkspaceMemberRepository,
+
+    @inject(TOKENS.IFolderShareRepository)
+    private readonly folderShareRepository: IFolderShareRepository,
   ) {}
 
   async execute(dto: RemoveMemberDTO): Promise<void> {
@@ -43,5 +47,6 @@ export class RemoveMemberUseCase {
     }
 
     await this.memberRepository.remove(ctx.workspaceId, dto.userId);
+    await this.folderShareRepository.deleteByUser(dto.userId);
   }
 }

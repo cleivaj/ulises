@@ -24,6 +24,7 @@ Each suite is independent and can be run on its own:
 ```bash
 node scripts/smoke/phase0.mjs
 node scripts/smoke/phase1.mjs
+node scripts/smoke/folder-shares.mjs
 node scripts/smoke/multipart.mjs
 node scripts/smoke/share-hardening.mjs
 node scripts/smoke/thumbnails.mjs
@@ -45,6 +46,7 @@ node scripts/smoke/zip-big.mjs
 | --- | --- |
 | `phase0.mjs` | Register/login/refresh rotation/logout, workspaces, folders, presign → PUT → complete, versions, rename/move/cycle guards, search, trash/restore/permanent delete, quota/usage, workspace context errors |
 | `phase1.mjs` | Invitations + RBAC + workspace settings, previews, search sorting/kind/pagination, folder ZIP, public file/folder shares (password, expiry, revocation, subtree isolation) |
+| `folder-shares.mjs` | Folder ACLs: private by default, owner-only sharing, viewer read-only, editor mutations, nested shares, revocation, member removal |
 | `multipart.mjs` | Multipart uploads: out-of-order parts, missing part retry, version v2, dedupe, abort, cross-tenant isolation |
 | `share-hardening.mjs` | View-only links, `maxDownloads` (ZIP counts as one), 410/403 errors, audit events (UNLOCK/UNLOCK_FAILED/VIEW/DOWNLOAD/ZIP), access control on events |
 | `thumbnails.mjs` | Image thumbnails: dimensions, WebP output, no upscale, corrupt → FAILED, dedupe reuse, new version, trash/restore, non-media → NONE |

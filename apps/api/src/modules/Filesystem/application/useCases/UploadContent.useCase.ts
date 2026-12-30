@@ -4,6 +4,7 @@ import { requireTenantContext } from "../../../../shared/context/tenant.context"
 import { BadRequestError } from "../../../../shared/errors/http.errors";
 import { IUploadSessionRepository } from "../../domain/repositories/IUploadSession.repository";
 import { IStorageService } from "../../domain/services/IStorage.service";
+import { FileAccessService } from "../FileAccess.service";
 import { UploadSession } from "../../domain/entities/UploadSession.entity";
 import {
   UploadExpiredError,
@@ -36,10 +37,14 @@ export class UploadContentUseCase {
 
     @inject(TOKENS.IStorageService)
     private readonly storage: IStorageService,
+
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async uploadSingle(dto: UploadSingleContentDTO): Promise<void> {
     const session = await this.loadPendingSession(dto.uploadId);
+    await this.assertSessionAccess(session);
     if (session.isMultipart()) {
       throw new BadRequestError("Upload session expects multipart parts");
     }
@@ -53,6 +58,7 @@ export class UploadContentUseCase {
 
   async uploadPart(dto: UploadPartContentDTO): Promise<void> {
     const session = await this.loadPendingSession(dto.uploadId);
+    await this.assertSessionAccess(session);
     if (
       !session.isMultipart() ||
       !session.multipartUploadId ||
@@ -85,6 +91,16 @@ export class UploadContentUseCase {
       dto.partNumber,
       dto.body,
     );
+  }
+
+  private async assertSessionAccess(session: UploadSession): Promise<void> {
+    if (!session.fileId && !session.parentId) return;
+    const resolver = await this.accessService.resolver();
+    if (session.fileId) {
+      await resolver.requireActive(session.fileId, "EDITOR");
+    } else if (session.parentId) {
+      await resolver.requireActive(session.parentId, "EDITOR");
+    }
   }
 
   private async loadPendingSession(uploadId: string): Promise<UploadSession> {

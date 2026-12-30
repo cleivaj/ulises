@@ -296,9 +296,9 @@ assert(r.status === 400, "malformed share token rejected");
 r = await raw("GET", `/files/${report.id}/shares`, { token: owner.token, workspaceId: ws });
 assert(r.status === 200 && r.json.payload[0].accessCount === 1 && r.json.payload[0].lastAccessedAt, "share access count tracked");
 
-// another workspace member (admin) cannot revoke using wrong entry? and can see list
+// sem partilha da pasta, outro membro do workspace não vê nem gere shares privados
 r = await raw("GET", `/files/${report.id}/shares`, { token: member.token, workspaceId: ws });
-assert(r.status === 200 && r.json.payload.length === 1, "workspace member can list shares");
+assert(r.status === 404 && r.json.errorCode === "NOT_FOUND", "member without folder access cannot list shares");
 
 // revoke
 r = await raw("DELETE", `/files/${report.id}/shares/${fileShare.id}`, { token: owner.token, workspaceId: ws });

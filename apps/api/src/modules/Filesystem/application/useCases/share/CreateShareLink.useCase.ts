@@ -16,6 +16,7 @@ import { IFileEntryRepository } from "../../../domain/repositories/IFileEntry.re
 import { IShareLinkRepository } from "../../../domain/repositories/IShareLink.repository";
 import { ShareLink } from "../../../domain/entities/ShareLink.entity";
 import { EntryNotFoundError } from "../../../domain/errors/Filesystem.errors";
+import { FileAccessService } from "../../FileAccess.service";
 import { toShareLinkResponse } from "../../dtos/Filesystem.dto";
 
 export interface CreateShareLinkDTO {
@@ -37,13 +38,16 @@ export class CreateShareLinkUseCase {
 
     @inject(TOKENS.IPasswordHasher)
     private readonly passwordHasher: IPasswordHasher,
+
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: CreateShareLinkDTO): Promise<ShareLinkDTO> {
     const ctx = requireTenantContext();
 
-    const entry = await this.fileRepository.findActiveById(dto.entryId);
-    if (!entry) throw new EntryNotFoundError();
+    const resolver = await this.accessService.resolver();
+    const { entry } = await resolver.requireActive(dto.entryId, "EDITOR");
 
     const allowDownload = dto.allowDownload ?? true;
     const maxDownloads = dto.maxDownloads ?? null;

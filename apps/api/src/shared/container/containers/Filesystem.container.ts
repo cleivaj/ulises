@@ -4,6 +4,8 @@ import { FileEntryRepository } from "../../../modules/Filesystem/infrastructure/
 import { BlobRepository } from "../../../modules/Filesystem/infrastructure/repositories/Blob.repository";
 import { FileVersionRepository } from "../../../modules/Filesystem/infrastructure/repositories/FileVersion.repository";
 import { UploadSessionRepository } from "../../../modules/Filesystem/infrastructure/repositories/UploadSession.repository";
+import { FolderShareRepository } from "../../../modules/Filesystem/infrastructure/repositories/FolderShare.repository";
+import { FileAccessService } from "../../../modules/Filesystem/application/FileAccess.service";
 import { ShareLinkRepository } from "../../../modules/Filesystem/infrastructure/repositories/ShareLink.repository";
 import { ShareAccessLogRepository } from "../../../modules/Filesystem/infrastructure/repositories/ShareAccessLog.repository";
 import { S3StorageService } from "../../../modules/Filesystem/infrastructure/services/S3Storage.service";
@@ -25,6 +27,9 @@ import { PresignUploadPartsUseCase } from "../../../modules/Filesystem/applicati
 import { GetUploadStatusUseCase } from "../../../modules/Filesystem/application/useCases/GetUploadStatus.useCase";
 import { AbortUploadUseCase } from "../../../modules/Filesystem/application/useCases/AbortUpload.useCase";
 import { CompleteUploadUseCase } from "../../../modules/Filesystem/application/useCases/CompleteUpload.useCase";
+import { ListFolderSharesUseCase } from "../../../modules/Filesystem/application/useCases/folderShares/ListFolderShares.useCase";
+import { SetFolderShareUseCase } from "../../../modules/Filesystem/application/useCases/folderShares/SetFolderShare.useCase";
+import { RemoveFolderShareUseCase } from "../../../modules/Filesystem/application/useCases/folderShares/RemoveFolderShare.useCase";
 import { UploadContentUseCase } from "../../../modules/Filesystem/application/useCases/UploadContent.useCase";
 import { GetDownloadUrlUseCase } from "../../../modules/Filesystem/application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../../modules/Filesystem/application/useCases/ListFileVersions.useCase";
@@ -68,6 +73,11 @@ export function setupFilesystemContainer(): void {
     ShareAccessLogRepository,
   );
   container.registerSingleton(FILESYSTEM_TOKENS.IStorageService, S3StorageService);
+  container.registerSingleton(
+    FILESYSTEM_TOKENS.IFolderShareRepository,
+    FolderShareRepository,
+  );
+  container.registerSingleton(FILESYSTEM_TOKENS.FileAccessService, FileAccessService);
   container.registerSingleton(FILESYSTEM_TOKENS.IZipService, ZipService);
   container.registerSingleton(FILESYSTEM_TOKENS.ThumbnailService, ThumbnailService);
   container.registerSingleton(FILESYSTEM_TOKENS.MaintenanceService, MaintenanceService);
@@ -102,6 +112,15 @@ export function setupFilesystemContainer(): void {
   );
   container.register(FILESYSTEM_TOKENS.AbortUploadUseCase, AbortUploadUseCase);
   container.register(FILESYSTEM_TOKENS.CompleteUploadUseCase, CompleteUploadUseCase);
+  container.register(
+    FILESYSTEM_TOKENS.ListFolderSharesUseCase,
+    ListFolderSharesUseCase,
+  );
+  container.register(FILESYSTEM_TOKENS.SetFolderShareUseCase, SetFolderShareUseCase);
+  container.register(
+    FILESYSTEM_TOKENS.RemoveFolderShareUseCase,
+    RemoveFolderShareUseCase,
+  );
   container.register(FILESYSTEM_TOKENS.UploadContentUseCase, UploadContentUseCase);
   container.register(
     FILESYSTEM_TOKENS.GetDownloadUrlUseCase,

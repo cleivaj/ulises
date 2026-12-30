@@ -44,6 +44,14 @@ export const THUMBNAIL_MIME_TYPE = "image/webp";
 export const WORKSPACE_ROLES = ["OWNER", "ADMIN", "MEMBER"] as const;
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number];
 
+/** Permissões de partilha de pastas com membros do workspace. */
+export const FOLDER_SHARE_ROLES = ["VIEWER", "EDITOR"] as const;
+export type FolderShareRole = (typeof FOLDER_SHARE_ROLES)[number];
+
+/** Papel efetivo do utilizador sobre uma entrada (pasta/ficheiro). */
+export const FILE_ACCESS_ROLES = ["OWNER", "EDITOR", "VIEWER"] as const;
+export type FileAccessRole = (typeof FILE_ACCESS_ROLES)[number];
+
 export const FILE_KINDS = ["FILE", "FOLDER"] as const;
 export type FileKind = (typeof FILE_KINDS)[number];
 

@@ -1,5 +1,7 @@
 import type {
+  FileAccessRole,
   FileKind,
+  FolderShareRole,
   SearchSort,
   SortOrder,
   ThumbnailStatus,
@@ -50,6 +52,19 @@ export interface WorkspaceMemberDTO {
   email: string;
   role: WorkspaceRole;
   joinedAt: string;
+}
+
+export interface FolderShareDTO {
+  userId: string;
+  name: string;
+  email: string;
+  role: FolderShareRole;
+  sharedAt: string;
+}
+
+export interface SetFolderShareInputDTO {
+  userId: string;
+  role: FolderShareRole;
 }
 
 export interface UpdateMemberRoleInputDTO {
@@ -153,6 +168,10 @@ export interface FileEntryDTO {
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Papel efetivo do utilizador atual sobre esta entrada. */
+  accessRole?: FileAccessRole;
+  /** Número de membros do workspace com quem esta pasta foi partilhada. */
+  sharedWithCount?: number;
 }
 
 export interface BreadcrumbDTO {
@@ -163,6 +182,8 @@ export interface BreadcrumbDTO {
 export interface FolderListingDTO {
   items: FileEntryDTO[];
   breadcrumbs: BreadcrumbDTO[];
+  /** Papel efetivo na pasta atual (OWNER no root). */
+  accessRole?: FileAccessRole;
 }
 
 export interface CreateFolderInputDTO {

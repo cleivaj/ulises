@@ -37,6 +37,11 @@ Phase 1 is complete. Shipped across milestones:
       (`ShareAccessLog`: UNLOCK, UNLOCK_FAILED, VIEW, DOWNLOAD, ZIP with IP/user-agent),
       owner-only `GET /files/:id/shares/:shareId/events` and an Activity panel in the
       share modal. Verified via smoke tests and browser E2E.
+- [x] **Folder-level workspace permissions** — folders private to their creator by
+      default; owners share any folder with specific workspace members as VIEWER or
+      EDITOR (applies to the whole subtree), manage/revoke access from the explorer, and
+      workspace non-members/removal clean up shares. Search, trash, uploads, versions,
+      ZIP, previews and public share links all enforce the effective access role.
 - [x] **Members & invitations** — invite links by email (hashed single-use token, 7-day
       expiry, revoke), OWNER/ADMIN/MEMBER enforcement via shared policy, last-OWNER guard,
       workspace rename and quota (OWNER only), members/settings UI, `/invite/` acceptance

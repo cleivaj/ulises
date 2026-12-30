@@ -8,6 +8,7 @@ import { IFileVersionRepository } from "../../domain/repositories/IFileVersion.r
 import { IStorageService } from "../../domain/services/IStorage.service";
 import { FileEntry } from "../../domain/entities/FileEntry.entity";
 import { EntryNotFoundError } from "../../domain/errors/Filesystem.errors";
+import { FileAccessService } from "../FileAccess.service";
 import { collectSubtreeIds } from "../fileTree.helper";
 
 export interface DeleteEntryPermanentlyDTO {
@@ -28,11 +29,16 @@ export class DeleteEntryPermanentlyUseCase {
 
     @inject(TOKENS.IStorageService)
     private readonly storage: IStorageService,
+
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: DeleteEntryPermanentlyDTO): Promise<void> {
     const entry = await this.fileRepository.findById(dto.id);
     if (!entry) throw new EntryNotFoundError();
+    const resolver = await this.accessService.resolver();
+    await resolver.requireEntry(entry, "EDITOR");
     if (!entry.isTrashed) {
       throw new BadRequestError("Only items in the trash can be permanently deleted");
     }

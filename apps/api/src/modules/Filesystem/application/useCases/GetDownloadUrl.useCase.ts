@@ -6,6 +6,7 @@ import { IFileEntryRepository } from "../../domain/repositories/IFileEntry.repos
 import { IBlobRepository } from "../../domain/repositories/IBlob.repository";
 import { IStorageService } from "../../domain/services/IStorage.service";
 import { EntryNotFoundError, NotAFileError } from "../../domain/errors/Filesystem.errors";
+import { FileAccessService } from "../FileAccess.service";
 import { toDownloadUrlResponse } from "../dtos/Filesystem.dto";
 
 export interface GetDownloadUrlDTO {
@@ -23,13 +24,15 @@ export class GetDownloadUrlUseCase {
 
     @inject(TOKENS.IStorageService)
     private readonly storage: IStorageService,
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: GetDownloadUrlDTO): Promise<DownloadUrlDTO> {
     requireTenantContext();
 
-    const entry = await this.fileRepository.findActiveById(dto.id);
-    if (!entry) throw new EntryNotFoundError();
+    const resolver = await this.accessService.resolver();
+    const { entry } = await resolver.requireActive(dto.id, "VIEWER");
     if (!entry.isFile) throw new NotAFileError();
     if (!entry.blobId) throw new EntryNotFoundError("File content is missing");
 

@@ -26,12 +26,14 @@ function fakeRepo(entries: FileEntry[]): IFileEntryRepository {
     findById: async (id) => entries.find((e) => e.id === id) ?? null,
     findActiveById: async (id) => entries.find((e) => e.id === id && !e.isTrashed) ?? null,
     findActiveChildren: async (parentId) => byParent(parentId, false),
+    findActiveRootsByOwner: async () => [],
     findAllChildren: async (parentId) => byParent(parentId, true),
     findActiveSiblingByName: async (parentId, name, excludeId) =>
       entries.find(
         (e) => e.parentId === parentId && e.name === name && !e.isTrashed && e.id !== excludeId,
       ) ?? null,
     searchActive: async () => ({ items: [], total: 0 }),
+    searchAllActive: async () => [],
     findTrashRoots: async () => [],
     updateManyDeletedAt: jest.fn(),
     restoreMany: jest.fn(),

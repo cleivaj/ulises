@@ -27,9 +27,18 @@ controls that are implemented and verified, known limitations, and a deployment 
 - `requireWorkspace` verifies membership on every workspace-scoped request and opens an
   `AsyncLocalStorage` tenant context. A Prisma client extension injects `workspaceId` into
   queries for all tenant-scoped models (`WorkspaceMember`, `Blob`, `FileEntry`,
-  `UploadSession`, `ShareLink`, `ShareAccessLog`, `WorkspaceInvitation`), so use cases
-  cannot accidentally read another workspace's data. Unique lookups are followed by
-  explicit membership/ownership checks.
+  `UploadSession`, `ShareLink`, `ShareAccessLog`, `FolderShare`, `WorkspaceInvitation`),
+  so use cases cannot accidentally read another workspace's data. Unique lookups are
+  followed by explicit membership/ownership checks.
+- **Folder-level workspace ACLs** (`FolderShare`): every root tree is private to its
+  creator; workspace roles (`OWNER`/`ADMIN`/`MEMBER`) do **not** bypass folder privacy.
+  An owner can grant `VIEWER` or `EDITOR` on a folder to specific workspace members;
+  the role applies to the whole subtree. Effective access is computed by walking the
+  ancestor chain (OWNER of root, else highest share along the chain) and enforced in
+  listings, search, trash, uploads/versions, downloads/previews/thumbnails/ZIP,
+  rename/move/copy/trash/restore, public share-link management and folder-share
+  management. Missing access on private entries returns `404 NOT_FOUND` to avoid
+  leaking existence; an accessible VIEWER attempting a mutation gets `403 FORBIDDEN`.
 - Upload sessions are bound to the user who created them; status, part presign, complete
   and abort return `404 UPLOAD_NOT_FOUND` for other users and other workspaces.
 - Share links created under `/files/:id/...` require workspace membership; public access is
@@ -51,8 +60,8 @@ controls that are implemented and verified, known limitations, and a deployment 
   SHARE_DOWNLOAD_LIMIT_REACHED`); ZIP counts as one download. File-share content never
   embeds a presigned URL, so every file download is counted and audited.
 - Audit trail (`ShareAccessLog`): unlock attempts (including failures), views, file
-  downloads and ZIP downloads with IP/user agent, readable only by workspace members via
-  `/files/:id/shares/:shareId/events`. Audit logging is best-effort (never blocks access)
+  downloads and ZIP downloads with IP/user agent, readable only by users with EDITOR or
+  OWNER access to the shared entry via `/files/:id/shares/:shareId/events`. Audit logging is best-effort (never blocks access)
   and purged after `AUDIT_RETENTION_DAYS` (default 90).
 
 ## Storage (Ítaca: MinIO / Cloudflare R2)

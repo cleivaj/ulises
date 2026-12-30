@@ -18,6 +18,7 @@ model User {
   memberships   WorkspaceMember[]
   sessions      Session[]
   ownedFiles    FileEntry[]       @relation("FileOwner")
+  folderShares  FolderShare[]     @relation("FolderShareUser")
   fileVersions  FileVersion[]
   ownedWorkspaces Workspace[]     @relation("WorkspaceOwner")
   createdShares ShareLink[]       @relation("ShareCreator")
@@ -55,6 +56,7 @@ model Workspace {
   files          FileEntry[]
   uploadSessions UploadSession[]
   shareLinks     ShareLink[]
+  folderShares   FolderShare[]
   invitations    WorkspaceInvitation[]
 
   @@index([ownerId])
@@ -123,6 +125,7 @@ model FileEntry {
   blob      Blob?         @relation(fields: [blobId], references: [id])
   versions  FileVersion[]
   shareLinks ShareLink[]
+  folderShares FolderShare[]
 
   @@index([workspaceId, parentId])
   @@index([workspaceId, deletedAt])
@@ -168,6 +171,26 @@ model UploadSession {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
+}
+
+/// Partilha de uma pasta com um membro específico do workspace.
+/// O papel aplica-se à pasta e a toda a sua subárvore (VIEWER/EDITOR).
+model FolderShare {
+  id          String   @id @default(uuid())
+  workspaceId String
+  entryId     String
+  userId      String
+  role        String   @default("VIEWER")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  entry     FileEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  user      User      @relation("FolderShareUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([entryId, userId])
+  @@index([workspaceId, entryId])
+  @@index([workspaceId, userId])
 }
 
 /// Link público (não autenticado) para um ficheiro ou pasta.

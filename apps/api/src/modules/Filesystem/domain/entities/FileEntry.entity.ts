@@ -12,7 +12,7 @@ export class FileEntry {
     private _blobId: string | null,
     private _version: number,
     private _deletedAt: Date | null,
-    public readonly ownerId: string,
+    private _ownerId: string,
     public readonly createdAt: Date,
     private _updatedAt: Date,
   ) {}
@@ -25,6 +25,11 @@ export class FileEntry {
   get version(): number { return this._version; }
   get deletedAt(): Date | null { return this._deletedAt; }
   get updatedAt(): Date { return this._updatedAt; }
+  get ownerId(): string { return this._ownerId; }
+
+  public setOwner(ownerId: string): void {
+    this._ownerId = ownerId;
+  }
 
   get isFolder(): boolean { return this.kind === "FOLDER"; }
   get isFile(): boolean { return this.kind === "FILE"; }

@@ -7,6 +7,7 @@ import { IBlobRepository } from "../../domain/repositories/IBlob.repository";
 import { IStorageService } from "../../domain/services/IStorage.service";
 import { IZipService } from "../../domain/services/IZip.service";
 import { EntryNotFoundError } from "../../domain/errors/Filesystem.errors";
+import { FileAccessService } from "../FileAccess.service";
 import { buildFolderZip, FolderZipResult } from "../folderZip.helper";
 
 export interface GetFolderZipDTO {
@@ -27,13 +28,15 @@ export class GetFolderZipUseCase {
 
     @inject(TOKENS.IZipService)
     private readonly zipService: IZipService,
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: GetFolderZipDTO): Promise<FolderZipResult> {
     requireTenantContext();
 
-    const folder = await this.fileRepository.findActiveById(dto.id);
-    if (!folder) throw new EntryNotFoundError();
+    const resolver = await this.accessService.resolver();
+    const { entry: folder } = await resolver.requireActive(dto.id, "VIEWER");
     if (!folder.isFolder) {
       throw new BadRequestError("Only folders can be downloaded as ZIP");
     }

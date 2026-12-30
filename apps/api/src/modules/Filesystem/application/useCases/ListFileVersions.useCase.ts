@@ -5,6 +5,7 @@ import { requireTenantContext } from "../../../../shared/context/tenant.context"
 import { IFileEntryRepository } from "../../domain/repositories/IFileEntry.repository";
 import { IFileVersionRepository } from "../../domain/repositories/IFileVersion.repository";
 import { EntryNotFoundError, NotAFileError } from "../../domain/errors/Filesystem.errors";
+import { FileAccessService } from "../FileAccess.service";
 import { toFileVersionResponse } from "../dtos/Filesystem.dto";
 
 export interface ListFileVersionsDTO {
@@ -19,13 +20,15 @@ export class ListFileVersionsUseCase {
 
     @inject(TOKENS.IFileVersionRepository)
     private readonly versionRepository: IFileVersionRepository,
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: ListFileVersionsDTO): Promise<FileVersionDTO[]> {
     requireTenantContext();
 
-    const entry = await this.fileRepository.findActiveById(dto.id);
-    if (!entry) throw new EntryNotFoundError();
+    const resolver = await this.accessService.resolver();
+    const { entry } = await resolver.requireActive(dto.id, "VIEWER");
     if (!entry.isFile) throw new NotAFileError();
 
     const versions = await this.versionRepository.findByFileIdWithBlob(entry.id);

@@ -5,6 +5,11 @@ import type { IUploadSessionRepository } from "../../domain/repositories/IUpload
 import type { IStorageService } from "../../domain/services/IStorage.service";
 
 const ctx = { workspaceId: "ws-1", userId: "user-1", role: "OWNER" as const };
+const accessService = {
+  resolver: async () => ({
+    requireActive: async () => undefined,
+  }),
+} as never;
 
 function makeSession(mode: "SINGLE" | "MULTIPART", size: number): UploadSession {
   const now = new Date();
@@ -37,7 +42,7 @@ describe("UploadContentUseCase", () => {
       findById: jest.fn(async () => session),
     } as unknown as IUploadSessionRepository;
     const storage = { putObject } as unknown as IStorageService;
-    const useCase = new UploadContentUseCase(uploads, storage);
+    const useCase = new UploadContentUseCase(uploads, storage, accessService);
 
     await tenantStorage.run(ctx, async () => {
       await useCase.uploadSingle({
@@ -60,7 +65,7 @@ describe("UploadContentUseCase", () => {
       findById: jest.fn(async () => session),
     } as unknown as IUploadSessionRepository;
     const storage = { uploadMultipartPart } as unknown as IStorageService;
-    const useCase = new UploadContentUseCase(uploads, storage);
+    const useCase = new UploadContentUseCase(uploads, storage, accessService);
 
     await tenantStorage.run(ctx, async () => {
       await useCase.uploadPart({
@@ -91,7 +96,7 @@ describe("UploadContentUseCase", () => {
     const uploads = {
       findById: jest.fn(async () => makeSession("SINGLE", 4)),
     } as unknown as IUploadSessionRepository;
-    const useCase = new UploadContentUseCase(uploads, {} as IStorageService);
+    const useCase = new UploadContentUseCase(uploads, {} as IStorageService, accessService);
     await expect(
       tenantStorage.run({ ...ctx, userId: "other" }, () =>
         useCase.uploadSingle({ uploadId: "upload-1", body: Buffer.alloc(4) }),

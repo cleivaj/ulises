@@ -24,6 +24,7 @@ import {
   NotAFolderError,
   QuotaExceededError,
 } from "../../domain/errors/Filesystem.errors";
+import { FileAccessService } from "../FileAccess.service";
 import { toPresignResponse } from "../dtos/Filesystem.dto";
 import {
   computeMultipartPartCount,
@@ -53,6 +54,9 @@ export class PresignUploadUseCase {
 
     @inject(TOKENS.IStorageService)
     private readonly storage: IStorageService,
+
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: PresignUploadDTO): Promise<PresignUploadResponseDTO> {
@@ -69,10 +73,11 @@ export class PresignUploadUseCase {
     let fileId: string | null = dto.fileId ?? null;
     let parentId: string | null = null;
     let name: string;
+    const resolver = await this.accessService.resolver();
 
     if (fileId) {
-      const target = await this.fileRepository.findActiveById(fileId);
-      if (!target) throw new EntryNotFoundError();
+      const targetAccess = await resolver.requireActive(fileId, "EDITOR");
+      const target = targetAccess.entry;
       if (!target.isFile) throw new NotAFileError();
       parentId = target.parentId;
       name = target.name;
@@ -80,9 +85,8 @@ export class PresignUploadUseCase {
       name = validateEntryName(dto.name);
       parentId = dto.parentId ?? null;
       if (parentId) {
-        const parent = await this.fileRepository.findActiveById(parentId);
-        if (!parent) throw new EntryNotFoundError("Parent folder not found");
-        if (!parent.isFolder) throw new NotAFolderError();
+        const parentAccess = await resolver.requireActive(parentId, "EDITOR");
+        if (!parentAccess.entry.isFolder) throw new NotAFolderError();
       }
       const conflict = await this.fileRepository.findActiveSiblingByName(parentId, name);
       if (conflict) throw new NameAlreadyExistsError(name);

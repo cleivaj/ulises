@@ -463,7 +463,8 @@ export function MembersModal({
           <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
             <Shield className="mr-1 inline h-3 w-3" />
             Owners manage members, roles and quotas. Admins manage members (except owners) and
-            workspace settings. Members can use files and shares.
+            workspace settings. Files and folders are private to their creator until shared with
+            specific workspace members from the folder’s “Share with workspace” action.
           </p>
         </section>
 

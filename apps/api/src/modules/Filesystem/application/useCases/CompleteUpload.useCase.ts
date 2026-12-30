@@ -1,6 +1,6 @@
 import { inject, injectable } from "tsyringe";
 import { randomUUID } from "node:crypto";
-import type { FileEntryDTO } from "@ulises/shared";
+import type { FileAccessRole, FileEntryDTO } from "@ulises/shared";
 import { TOKENS } from "../../../../shared/container/tokens";
 import { requireTenantContext } from "../../../../shared/context/tenant.context";
 import { BadRequestError } from "../../../../shared/errors/http.errors";
@@ -23,6 +23,7 @@ import {
   UploadIncompleteError,
   UploadSessionNotFoundError,
 } from "../../domain/errors/Filesystem.errors";
+import { FileAccessService } from "../FileAccess.service";
 import { toFileEntryResponse } from "../dtos/Filesystem.dto";
 import { validateMultipartParts } from "../multipart.helper";
 import { isThumbnailableMedia } from "../thumbnail.helper";
@@ -52,6 +53,9 @@ export class CompleteUploadUseCase {
 
     @inject(TOKENS.IThumbnailNotifier)
     private readonly thumbnailNotifier: IThumbnailNotifier,
+
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: CompleteUploadDTO): Promise<FileEntryDTO> {
@@ -62,6 +66,18 @@ export class CompleteUploadUseCase {
       throw new UploadSessionNotFoundError();
     }
     if (session.isExpired()) throw new UploadExpiredError();
+
+    const resolver = await this.accessService.resolver();
+    let newOwnerId = ctx.userId;
+    let resultAccessRole: FileAccessRole = "OWNER";
+    if (session.fileId) {
+      const targetAccess = await resolver.requireActive(session.fileId, "EDITOR");
+      resultAccessRole = targetAccess.role;
+    } else if (session.parentId) {
+      const parentAccess = await resolver.requireActive(session.parentId, "EDITOR");
+      newOwnerId = parentAccess.root.ownerId;
+      resultAccessRole = parentAccess.role;
+    }
 
     let sha256: string | null = null;
     if (dto.sha256) {
@@ -175,7 +191,7 @@ export class CompleteUploadUseCase {
             blob.id,
             1,
             null,
-            ctx.userId,
+            newOwnerId,
             now,
             now,
           ),
@@ -203,6 +219,6 @@ export class CompleteUploadUseCase {
       this.thumbnailNotifier.notify();
     }
 
-    return toFileEntryResponse(entry);
+    return toFileEntryResponse(entry, { accessRole: resultAccessRole });
   }
 }

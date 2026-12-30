@@ -39,7 +39,14 @@ export function FolderPicker({
         );
         setFolderId(id);
         setBreadcrumbs(data.breadcrumbs);
-        setFolders(data.items.filter((item) => item.kind === "FOLDER" && item.id !== excludeId));
+        setFolders(
+          data.items.filter(
+            (item) =>
+              item.kind === "FOLDER" &&
+              item.id !== excludeId &&
+              item.accessRole !== "VIEWER",
+          ),
+        );
       } catch (err) {
         setError(getErrorMessage(err));
       } finally {

@@ -16,6 +16,9 @@ import { PresignUploadPartsUseCase } from "../../application/useCases/PresignUpl
 import { GetUploadStatusUseCase } from "../../application/useCases/GetUploadStatus.useCase";
 import { AbortUploadUseCase } from "../../application/useCases/AbortUpload.useCase";
 import { CompleteUploadUseCase } from "../../application/useCases/CompleteUpload.useCase";
+import { ListFolderSharesUseCase } from "../../application/useCases/folderShares/ListFolderShares.useCase";
+import { SetFolderShareUseCase } from "../../application/useCases/folderShares/SetFolderShare.useCase";
+import { RemoveFolderShareUseCase } from "../../application/useCases/folderShares/RemoveFolderShare.useCase";
 import { UploadContentUseCase } from "../../application/useCases/UploadContent.useCase";
 import { GetDownloadUrlUseCase } from "../../application/useCases/GetDownloadUrl.useCase";
 import { ListFileVersionsUseCase } from "../../application/useCases/ListFileVersions.useCase";
@@ -77,6 +80,15 @@ export class FilesystemController {
 
     @inject(TOKENS.CompleteUploadUseCase)
     private readonly completeUploadUseCase: CompleteUploadUseCase,
+
+    @inject(TOKENS.ListFolderSharesUseCase)
+    private readonly listFolderSharesUseCase: ListFolderSharesUseCase,
+
+    @inject(TOKENS.SetFolderShareUseCase)
+    private readonly setFolderShareUseCase: SetFolderShareUseCase,
+
+    @inject(TOKENS.RemoveFolderShareUseCase)
+    private readonly removeFolderShareUseCase: RemoveFolderShareUseCase,
 
     @inject(TOKENS.UploadContentUseCase)
     private readonly uploadContentUseCase: UploadContentUseCase,
@@ -338,6 +350,54 @@ export class FilesystemController {
         message: "Upload part stored",
         payload: { uploadId: req.params.uploadId, partNumber, uploaded: true },
       });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly listFolderShares: RequestHandler = async (
+    req,
+    res,
+    next,
+  ): Promise<void> => {
+    try {
+      const payload = await this.listFolderSharesUseCase.execute({
+        entryId: req.params.id as string,
+      });
+      res.status(200).json({ message: null, payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly setFolderShare: RequestHandler = async (
+    req,
+    res,
+    next,
+  ): Promise<void> => {
+    try {
+      const payload = await this.setFolderShareUseCase.execute({
+        entryId: req.params.id as string,
+        userId: req.body.userId,
+        role: req.body.role,
+      });
+      res.status(200).json({ message: "Folder access saved", payload });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  public readonly removeFolderShare: RequestHandler = async (
+    req,
+    res,
+    next,
+  ): Promise<void> => {
+    try {
+      await this.removeFolderShareUseCase.execute({
+        entryId: req.params.id as string,
+        userId: req.params.userId as string,
+      });
+      res.status(200).json({ message: "Folder access removed", payload: null });
     } catch (error) {
       next(error);
     }

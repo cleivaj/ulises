@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const scripts = [
   "phase0.mjs",
   "phase1.mjs",
+  "folder-shares.mjs",
   "multipart.mjs",
   "share-hardening.mjs",
   "thumbnails.mjs",

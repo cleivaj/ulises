@@ -55,6 +55,7 @@ import {
   MAX_FILE_SIZE_BYTES,
   type BreadcrumbDTO,
   type DownloadUrlDTO,
+  type FileAccessRole,
   type FileEntryDTO,
   type FileKind,
   type FolderListingDTO,
@@ -70,6 +71,7 @@ import {
 import { useAuth } from "./AuthProvider";
 import { FileThumbnail } from "./FileThumbnail";
 import { FolderPicker } from "./FolderPicker";
+import { FolderShareModal } from "./FolderShareModal";
 import { MembersModal } from "./MembersModal";
 import { LocalExplorer } from "./LocalExplorer";
 import { Modal } from "./Modal";
@@ -262,6 +264,7 @@ export function Explorer() {
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbDTO[]>([
     { id: null, name: "My files" },
   ]);
+  const [currentAccessRole, setCurrentAccessRole] = useState<FileAccessRole>("OWNER");
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<FileEntryDTO[]>([]);
@@ -393,6 +396,7 @@ export function Explorer() {
   const [versionsTarget, setVersionsTarget] = useState<FileEntryDTO | null>(null);
   const [previewTarget, setPreviewTarget] = useState<FileEntryDTO | null>(null);
   const [shareTarget, setShareTarget] = useState<FileEntryDTO | null>(null);
+  const [folderShareTarget, setFolderShareTarget] = useState<FileEntryDTO | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
   const [newWorkspaceOpen, setNewWorkspaceOpen] = useState(false);
   const [wsBusy, setWsBusy] = useState(false);
@@ -420,7 +424,8 @@ export function Explorer() {
   const handoffInFlightRef = useRef(false);
 
   const isSearchMode = searchQuery !== null;
-  const canUpload = view === "files" && !isSearchMode;
+  const canUpload =
+    view === "files" && !isSearchMode && currentAccessRole !== "VIEWER";
   const contextRef = useRef({ view, folderId, searchQuery });
   contextRef.current = { view, folderId, searchQuery };
   const filtersRef = useRef({
@@ -460,6 +465,7 @@ export function Explorer() {
       setFolderId(id);
       setItems(data.items);
       setBreadcrumbs(data.breadcrumbs);
+      setCurrentAccessRole(data.accessRole ?? "OWNER");
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -580,6 +586,8 @@ export function Explorer() {
     setSearchOrder("desc");
     setPreviewTarget(null);
     setShareTarget(null);
+    setFolderShareTarget(null);
+    setCurrentAccessRole("OWNER");
     setItems([]);
     setTrashItems([]);
     setBreadcrumbs([{ id: null, name: "My files" }]);
@@ -1704,7 +1712,12 @@ export function Explorer() {
   );
 
   const renderActions = (item: FileEntryDTO) => {
+    const role: FileAccessRole = item.accessRole ?? "OWNER";
+    const canEdit = role !== "VIEWER";
+    const isOwner = role === "OWNER";
+
     if (isTrashView) {
+      if (!canEdit) return null;
       return (
         <>
           {actionButton("Restore", <RotateCcw className="h-4 w-4" />, () => void restoreEntry(item))}
@@ -1726,8 +1739,21 @@ export function Explorer() {
           actionButton("Open folder", <FolderOpen className="h-4 w-4" />, () => openFolder(item.id)),
         );
       }
+      if (isOwner) {
+        buttons.push(
+          actionButton(
+            "Share with workspace",
+            <Users className="h-4 w-4" />,
+            () => setFolderShareTarget(item),
+          ),
+        );
+      }
+      if (canEdit) {
+        buttons.push(
+          actionButton("Share link", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
+        );
+      }
       buttons.push(
-        actionButton("Share link", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
         actionButton(
           "Download as ZIP",
           <Download className="h-4 w-4" />,
@@ -1768,13 +1794,19 @@ export function Explorer() {
           ),
         );
       }
+      if (canEdit) {
+        buttons.push(
+          actionButton("Share link", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
+        );
+        buttons.push(
+          actionButton(
+            "New version",
+            <Upload className="h-4 w-4" />,
+            () => requestNewVersion(item),
+          ),
+        );
+      }
       buttons.push(
-        actionButton("Share link", <Share2 className="h-4 w-4" />, () => setShareTarget(item)),
-        actionButton(
-          "New version",
-          <Upload className="h-4 w-4" />,
-          () => requestNewVersion(item),
-        ),
         actionButton("Versions", <History className="h-4 w-4" />, () => setVersionsTarget(item)),
       );
     }
@@ -1798,20 +1830,22 @@ export function Explorer() {
       );
     }
 
-    buttons.push(
-      actionButton("Copy", <Copy className="h-4 w-4" />, () => setCopyTarget(item)),
-      actionButton("Move", <FolderInput className="h-4 w-4" />, () => setMoveTarget(item)),
-      actionButton("Rename", <Pencil className="h-4 w-4" />, () => {
-        setRenameError(null);
-        setRenameTarget(item);
-      }),
-      actionButton(
-        "Move to trash",
-        <Trash2 className="h-4 w-4" />,
-        () => void trashEntry(item),
-        "hover:bg-rose-50 hover:text-rose-600",
-      ),
-    );
+    if (canEdit) {
+      buttons.push(
+        actionButton("Copy", <Copy className="h-4 w-4" />, () => setCopyTarget(item)),
+        actionButton("Move", <FolderInput className="h-4 w-4" />, () => setMoveTarget(item)),
+        actionButton("Rename", <Pencil className="h-4 w-4" />, () => {
+          setRenameError(null);
+          setRenameTarget(item);
+        }),
+        actionButton(
+          "Move to trash",
+          <Trash2 className="h-4 w-4" />,
+          () => void trashEntry(item),
+          "hover:bg-rose-50 hover:text-rose-600",
+        ),
+      );
+    }
 
     return buttons;
   };
@@ -1852,8 +1886,24 @@ export function Explorer() {
             <FileThumbnail item={item} iconSize={20} thumbSize={36} />
           </span>
           <span className="min-w-0">
-            <span className="block truncate text-sm font-medium text-slate-800">
-              {item.name}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-sm font-medium text-slate-800">
+                {item.name}
+              </span>
+              {item.kind === "FOLDER" && (item.sharedWithCount ?? 0) > 0 && (
+                <span
+                  title={`Shared with ${item.sharedWithCount} workspace ${item.sharedWithCount === 1 ? "member" : "members"}`}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600"
+                >
+                  <Users className="h-2.5 w-2.5" />
+                  {item.sharedWithCount}
+                </span>
+              )}
+              {(item.accessRole ?? "OWNER") !== "OWNER" && (
+                <span className="inline-flex shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                  {(item.accessRole ?? "OWNER") === "EDITOR" ? "Editor" : "Viewer"}
+                </span>
+              )}
             </span>
             <span className="mt-0.5 block text-xs text-slate-400 sm:hidden">
               {metaPrimary} · {metaSecondary}
@@ -1901,27 +1951,33 @@ export function Explorer() {
       <EmptyState
         icon={<CloudUpload className="h-7 w-7 text-indigo-500" />}
         title="This folder is empty"
-        text="Upload files or create a folder to get started. You can also drop files anywhere in this area."
+        text={
+          canUpload
+            ? "Upload files or create a folder to get started. You can also drop files anywhere in this area."
+            : "This folder is empty. You have view-only access."
+        }
         action={
-          <div className="flex flex-wrap justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className={btnPrimary}
-            >
-              <Upload className="h-4 w-4" /> Upload files
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setFolderError(null);
-                setNewFolderOpen(true);
-              }}
-              className={btnSecondary}
-            >
-              <FolderPlus className="h-4 w-4" /> New folder
-            </button>
-          </div>
+          canUpload ? (
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className={btnPrimary}
+              >
+                <Upload className="h-4 w-4" /> Upload files
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFolderError(null);
+                  setNewFolderOpen(true);
+                }}
+                className={btnSecondary}
+              >
+                <FolderPlus className="h-4 w-4" /> New folder
+              </button>
+            </div>
+          ) : undefined
         }
       />
     );
@@ -2739,6 +2795,15 @@ export function Explorer() {
       />
 
       <ShareModal item={shareTarget} onClose={() => setShareTarget(null)} />
+
+      <FolderShareModal
+        folder={folderShareTarget}
+        onClose={() => {
+          const hadTarget = !!folderShareTarget;
+          setFolderShareTarget(null);
+          if (hadTarget) void refreshAfterMutation();
+        }}
+      />
 
       <FolderPicker
         open={!!copyTarget}

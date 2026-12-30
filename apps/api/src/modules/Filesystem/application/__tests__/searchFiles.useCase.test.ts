@@ -11,6 +11,7 @@ import type { IStorageService } from "../../domain/services/IStorage.service";
 import type { IZipService, ZipSource } from "../../domain/services/IZip.service";
 import { FileEntry } from "../../domain/entities/FileEntry.entity";
 import { Blob } from "../../domain/entities/Blob.entity";
+import { tenantStorage } from "../../../../shared/context/tenant.context";
 
 function makeEntry(id: string, parentId: string | null, name: string, kind: "FILE" | "FOLDER"): FileEntry {
   const now = new Date("2026-01-01T00:00:00Z");
@@ -32,18 +33,31 @@ function makeEntry(id: string, parentId: string | null, name: string, kind: "FIL
 }
 
 describe("SearchFilesUseCase", () => {
+  const tenantCtx = { workspaceId: "ws-1", userId: "u1", role: "OWNER" as const };
+  const accessService = {
+    resolver: async () => ({
+      resolve: async () => ({ role: "OWNER" }),
+    }),
+  } as never;
+  const folderShareRepo = {
+    countByEntryIds: async () => new Map<string, number>(),
+  } as never;
+
+  const run = <T>(fn: () => Promise<T>): Promise<T> =>
+    tenantStorage.run(tenantCtx, fn);
+
   it("applies defaults (updatedAt desc, limit 50) and returns paged results", async () => {
-    const calls: SearchFilesQuery[] = [];
+    const calls: Array<Omit<SearchFilesQuery, "limit" | "offset">> = [];
     const entry = makeEntry("f1", null, "Report.pdf", "FILE");
     const repo = {
-      searchActive: async (query: SearchFilesQuery): Promise<SearchFilesResult> => {
+      searchAllActive: async (query: Omit<SearchFilesQuery, "limit" | "offset">) => {
         calls.push(query);
-        return { items: [entry], total: 12 };
+        return [entry];
       },
     } as unknown as IFileEntryRepository;
 
-    const useCase = new SearchFilesUseCase(repo);
-    const result = await useCase.execute({ query: "  report  " });
+    const useCase = new SearchFilesUseCase(repo, accessService, folderShareRepo);
+    const result = await run(() => useCase.execute({ query: "  report  " }));
 
     expect(calls).toEqual([
       {
@@ -54,50 +68,54 @@ describe("SearchFilesUseCase", () => {
         modifiedBefore: undefined,
         sort: "updatedAt",
         order: "desc",
-        limit: 50,
-        offset: 0,
       },
     ]);
-    expect(result.total).toBe(12);
+    expect(result.total).toBe(1);
     expect(result.limit).toBe(50);
     expect(result.offset).toBe(0);
     expect(result.items).toHaveLength(1);
-    expect(result.items[0]).toMatchObject({ id: "f1", name: "Report.pdf" });
+    expect(result.items[0]).toMatchObject({
+      id: "f1",
+      name: "Report.pdf",
+      accessRole: "OWNER",
+    });
   });
 
   it("defaults order to asc when sorting by name and clamps limits", async () => {
-    const calls: SearchFilesQuery[] = [];
+    const calls: Array<Omit<SearchFilesQuery, "limit" | "offset">> = [];
     const repo = {
-      searchActive: async (query: SearchFilesQuery): Promise<SearchFilesResult> => {
+      searchAllActive: async (query: Omit<SearchFilesQuery, "limit" | "offset">) => {
         calls.push(query);
-        return { items: [], total: 0 };
+        return [];
       },
     } as unknown as IFileEntryRepository;
 
-    const useCase = new SearchFilesUseCase(repo);
-    await useCase.execute({ query: "x", sort: "name", limit: 500, offset: -3 });
+    const useCase = new SearchFilesUseCase(repo, accessService, folderShareRepo);
+    await run(() => useCase.execute({ query: "x", sort: "name", limit: 500, offset: -3 }));
 
-    expect(calls[0]).toMatchObject({ sort: "name", order: "asc", limit: 100, offset: 0 });
+    expect(calls[0]).toMatchObject({ sort: "name", order: "asc" });
   });
 
   it("passes mime prefix and date filters (normalized) to the repository", async () => {
-    const calls: SearchFilesQuery[] = [];
+    const calls: Array<Omit<SearchFilesQuery, "limit" | "offset">> = [];
     const repo = {
-      searchActive: async (query: SearchFilesQuery): Promise<SearchFilesResult> => {
+      searchAllActive: async (query: Omit<SearchFilesQuery, "limit" | "offset">) => {
         calls.push(query);
-        return { items: [], total: 0 };
+        return [];
       },
     } as unknown as IFileEntryRepository;
 
-    const useCase = new SearchFilesUseCase(repo);
-    await useCase.execute({
-      query: "photo",
-      mime: " IMAGE/ ",
-      modifiedAfter: "2026-01-01T00:00:00.000Z",
-      modifiedBefore: "2026-02-01T00:00:00.000Z",
-      sort: "size",
-      order: "asc",
-    });
+    const useCase = new SearchFilesUseCase(repo, accessService, folderShareRepo);
+    await run(() =>
+      useCase.execute({
+        query: "photo",
+        mime: " IMAGE/ ",
+        modifiedAfter: "2026-01-01T00:00:00.000Z",
+        modifiedBefore: "2026-02-01T00:00:00.000Z",
+        sort: "size",
+        order: "asc",
+      }),
+    );
 
     expect(calls[0]).toMatchObject({
       query: "photo",
@@ -109,20 +127,52 @@ describe("SearchFilesUseCase", () => {
     });
   });
 
+  it("paginates after filtering by folder access", async () => {
+    const entries = [
+      makeEntry("a", null, "a-visible.txt", "FILE"),
+      makeEntry("b", null, "b-hidden.txt", "FILE"),
+      makeEntry("c", null, "c-visible.txt", "FILE"),
+    ];
+    const repo = {
+      searchAllActive: async () => entries,
+    } as unknown as IFileEntryRepository;
+    const filteredAccess = {
+      resolver: async () => ({
+        resolve: async (entry: FileEntry) =>
+          entry.id === "b" ? null : { role: "VIEWER" },
+      }),
+    } as never;
+    const useCase = new SearchFilesUseCase(repo, filteredAccess, folderShareRepo);
+    const page = await run(() =>
+      useCase.execute({ query: "txt", limit: 1, offset: 1 }),
+    );
+    expect(page.total).toBe(2);
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({ id: "c", accessRole: "VIEWER" });
+  });
+
   it("rejects invalid date filters with a 400 error", async () => {
-    const searchActive = jest.fn();
-    const useCase = new SearchFilesUseCase({ searchActive } as unknown as IFileEntryRepository);
+    const searchAllActive = jest.fn();
+    const useCase = new SearchFilesUseCase(
+      { searchAllActive } as unknown as IFileEntryRepository,
+      accessService,
+      folderShareRepo,
+    );
     await expect(
       useCase.execute({ query: "x", modifiedAfter: "not-a-date" }),
     ).rejects.toMatchObject({ statusCode: 400 });
-    expect(searchActive).not.toHaveBeenCalled();
+    expect(searchAllActive).not.toHaveBeenCalled();
   });
 
   it("short-circuits blank queries without hitting the repository", async () => {
-    const searchActive = jest.fn();
-    const useCase = new SearchFilesUseCase({ searchActive } as unknown as IFileEntryRepository);
+    const searchAllActive = jest.fn();
+    const useCase = new SearchFilesUseCase(
+      { searchAllActive } as unknown as IFileEntryRepository,
+      accessService,
+      folderShareRepo,
+    );
     const result = await useCase.execute({ query: "   " });
-    expect(searchActive).not.toHaveBeenCalled();
+    expect(searchAllActive).not.toHaveBeenCalled();
     expect(result.items).toEqual([]);
     expect(result.total).toBe(0);
   });

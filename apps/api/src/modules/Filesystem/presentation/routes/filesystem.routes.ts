@@ -15,9 +15,11 @@ import {
   CreateShareLinkSchema,
   IdParamSchema,
   ListQuerySchema,
+  FolderShareUserParamsSchema,
   PresignUploadPartsSchema,
   PresignUploadSchema,
   SearchQuerySchema,
+  SetFolderShareSchema,
   ShareEventsQuerySchema,
   ShareIdParamSchema,
   UpdateEntrySchema,
@@ -96,6 +98,23 @@ router.get("/:id/content", validateParams(IdParamSchema), controller.previewCont
 router.get("/:id/thumbnail", validateParams(IdParamSchema), controller.thumbnail);
 router.get("/:id/zip", validateParams(IdParamSchema), controller.downloadZip);
 router.get("/:id/versions", validateParams(IdParamSchema), controller.listVersions);
+
+router.get(
+  "/:id/folder-shares",
+  validateParams(IdParamSchema),
+  controller.listFolderShares,
+);
+router.post(
+  "/:id/folder-shares",
+  validateParams(IdParamSchema),
+  validateBody(SetFolderShareSchema),
+  controller.setFolderShare,
+);
+router.delete(
+  "/:id/folder-shares/:userId",
+  validateParams(FolderShareUserParamsSchema),
+  controller.removeFolderShare,
+);
 
 router.get("/:id/shares", validateParams(IdParamSchema), controller.listShares);
 router.post(

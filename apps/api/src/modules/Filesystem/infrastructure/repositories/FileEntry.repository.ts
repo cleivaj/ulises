@@ -43,6 +43,7 @@ export class FileEntryRepository implements IFileEntryRepository {
         blobId: entry.blobId,
         version: entry.version,
         deletedAt: entry.deletedAt,
+        ownerId: entry.ownerId,
         updatedAt: entry.updatedAt,
       },
     });
@@ -62,6 +63,14 @@ export class FileEntryRepository implements IFileEntryRepository {
   async findActiveChildren(parentId: string | null): Promise<FileEntry[]> {
     const rows = await prisma.fileEntry.findMany({
       where: { parentId, deletedAt: null },
+      orderBy: { name: "asc" },
+    });
+    return rows.map((r) => this.toDomain(r));
+  }
+
+  async findActiveRootsByOwner(ownerId: string): Promise<FileEntry[]> {
+    const rows = await prisma.fileEntry.findMany({
+      where: { parentId: null, ownerId, deletedAt: null },
       orderBy: { name: "asc" },
     });
     return rows.map((r) => this.toDomain(r));
@@ -91,8 +100,8 @@ export class FileEntryRepository implements IFileEntryRepository {
     return found ? this.toDomain(found) : null;
   }
 
-  async searchActive(params: SearchFilesQuery): Promise<SearchFilesResult> {
-    const where = {
+  private searchWhere(params: Omit<SearchFilesQuery, "limit" | "offset">) {
+    return {
       deletedAt: null,
       name: { contains: params.query, mode: "insensitive" as const },
       ...(params.kind ? { kind: params.kind } : {}),
@@ -108,18 +117,37 @@ export class FileEntryRepository implements IFileEntryRepository {
           }
         : {}),
     };
+  }
+
+  private searchOrderBy(params: Pick<SearchFilesQuery, "sort" | "order">) {
     const sortField =
       params.sort === "name" ? "name" : params.sort === "size" ? "size" : "updatedAt";
+    return [{ [sortField]: params.order }, { name: "asc" as const }];
+  }
+
+  async searchActive(params: SearchFilesQuery): Promise<SearchFilesResult> {
+    const where = this.searchWhere(params);
+    const orderBy = this.searchOrderBy(params);
     const [rows, total] = await Promise.all([
       prisma.fileEntry.findMany({
         where,
-        orderBy: [{ [sortField]: params.order }, { name: "asc" }],
+        orderBy,
         take: params.limit,
         skip: params.offset,
       }),
       prisma.fileEntry.count({ where }),
     ]);
     return { items: rows.map((r) => this.toDomain(r)), total };
+  }
+
+  async searchAllActive(
+    params: Omit<SearchFilesQuery, "limit" | "offset">,
+  ): Promise<FileEntry[]> {
+    const rows = await prisma.fileEntry.findMany({
+      where: this.searchWhere(params),
+      orderBy: this.searchOrderBy(params),
+    });
+    return rows.map((r) => this.toDomain(r));
   }
 
   async findTrashRoots(): Promise<FileEntry[]> {

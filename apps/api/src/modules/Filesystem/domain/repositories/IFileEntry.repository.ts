@@ -25,6 +25,8 @@ export interface IFileEntryRepository {
   findById(id: string): Promise<FileEntry | null>;
   findActiveById(id: string): Promise<FileEntry | null>;
   findActiveChildren(parentId: string | null): Promise<FileEntry[]>;
+  /** Entradas ativas na raiz do workspace pertencentes a um dono. */
+  findActiveRootsByOwner(ownerId: string): Promise<FileEntry[]>;
   /** Todos os filhos diretos, incluindo na lixeira (para varrer subárvores). */
   findAllChildren(parentId: string | null): Promise<FileEntry[]>;
   findActiveSiblingByName(
@@ -33,6 +35,10 @@ export interface IFileEntryRepository {
     excludeId?: string,
   ): Promise<FileEntry | null>;
   searchActive(params: SearchFilesQuery): Promise<SearchFilesResult>;
+  /** Todos os resultados ativos que obedecem aos filtros (sem paginação). */
+  searchAllActive(
+    params: Omit<SearchFilesQuery, "limit" | "offset">,
+  ): Promise<FileEntry[]>;
   /** Entradas na lixeira que não têm o pai na lixeira (raízes da lixeira). */
   findTrashRoots(): Promise<FileEntry[]>;
   updateManyDeletedAt(ids: string[], deletedAt: Date): Promise<number>;

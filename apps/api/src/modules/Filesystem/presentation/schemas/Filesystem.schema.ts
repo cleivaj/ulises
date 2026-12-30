@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   FILE_KINDS,
+  FOLDER_SHARE_ROLES,
   MAX_FILE_SIZE_BYTES,
   MAX_NAME_LENGTH,
   MAX_SHARE_DOWNLOADS,
@@ -80,6 +81,16 @@ export const PresignUploadPartsSchema = z.object({
     .array(z.number().int().min(1).max(MULTIPART_MAX_PARTS))
     .min(1)
     .max(MULTIPART_PRESIGN_BATCH_MAX),
+});
+
+export const SetFolderShareSchema = z.object({
+  userId: Uuid,
+  role: z.enum(FOLDER_SHARE_ROLES),
+});
+
+export const FolderShareUserParamsSchema = z.object({
+  id: Uuid,
+  userId: Uuid,
 });
 
 export const CompleteUploadSchema = z.object({

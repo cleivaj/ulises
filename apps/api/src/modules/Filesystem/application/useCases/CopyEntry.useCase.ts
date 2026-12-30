@@ -1,6 +1,6 @@
 import { inject, injectable } from "tsyringe";
 import { randomUUID } from "node:crypto";
-import type { FileEntryDTO } from "@ulises/shared";
+import type { FileAccessRole, FileEntryDTO } from "@ulises/shared";
 import { TOKENS } from "../../../../shared/container/tokens";
 import { requireTenantContext } from "../../../../shared/context/tenant.context";
 import { withTransaction } from "../../../../shared/prisma/transaction.manager";
@@ -8,12 +8,9 @@ import { IFileEntryRepository } from "../../domain/repositories/IFileEntry.repos
 import { IFileVersionRepository } from "../../domain/repositories/IFileVersion.repository";
 import { FileEntry } from "../../domain/entities/FileEntry.entity";
 import { FileVersion } from "../../domain/entities/FileVersion.entity";
-import {
-  EntryNotFoundError,
-  InvalidMoveError,
-  NotAFolderError,
-} from "../../domain/errors/Filesystem.errors";
+import { InvalidMoveError, NotAFolderError } from "../../domain/errors/Filesystem.errors";
 import { isSelfOrDescendant, resolveAvailableName } from "../fileTree.helper";
+import { FileAccessService } from "../FileAccess.service";
 import { toFileEntryResponse } from "../dtos/Filesystem.dto";
 
 export interface CopyEntryDTO {
@@ -29,18 +26,24 @@ export class CopyEntryUseCase {
 
     @inject(TOKENS.IFileVersionRepository)
     private readonly versionRepository: IFileVersionRepository,
+
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: CopyEntryDTO): Promise<FileEntryDTO> {
     const ctx = requireTenantContext();
+    const resolver = await this.accessService.resolver();
 
-    const source = await this.fileRepository.findActiveById(dto.id);
-    if (!source) throw new EntryNotFoundError();
+    const sourceAccess = await resolver.requireActive(dto.id, "VIEWER");
+    const source = sourceAccess.entry;
 
     const targetParentId = dto.parentId ?? null;
+    let ownerId = ctx.userId;
+    let accessRole: FileAccessRole = "OWNER";
     if (targetParentId) {
-      const parent = await this.fileRepository.findActiveById(targetParentId);
-      if (!parent) throw new EntryNotFoundError("Destination folder not found");
+      const parentAccess = await resolver.requireActive(targetParentId, "EDITOR");
+      const parent = parentAccess.entry;
       if (!parent.isFolder) throw new NotAFolderError();
       if (
         source.isFolder &&
@@ -51,6 +54,8 @@ export class CopyEntryUseCase {
           "Cannot copy a folder into itself or one of its descendants",
         );
       }
+      ownerId = parentAccess.root.ownerId;
+      accessRole = parentAccess.role;
     }
 
     const name = await resolveAvailableName(
@@ -59,16 +64,17 @@ export class CopyEntryUseCase {
       source.name,
     );
     const copied = await withTransaction(() =>
-      this.copyNode(source, targetParentId, name, ctx.userId, ctx.workspaceId),
+      this.copyNode(source, targetParentId, name, ownerId, ctx.userId, ctx.workspaceId),
     );
-    return toFileEntryResponse(copied);
+    return toFileEntryResponse(copied, { accessRole });
   }
 
   private async copyNode(
     source: FileEntry,
     parentId: string | null,
     name: string,
-    userId: string,
+    ownerId: string,
+    authorId: string,
     workspaceId: string,
   ): Promise<FileEntry> {
     const now = new Date();
@@ -83,7 +89,7 @@ export class CopyEntryUseCase {
       source.blobId,
       source.version,
       null,
-      userId,
+      ownerId,
       now,
       now,
     );
@@ -92,7 +98,7 @@ export class CopyEntryUseCase {
     if (source.isFolder) {
       const children = await this.fileRepository.findActiveChildren(source.id);
       for (const child of children) {
-        await this.copyNode(child, copy.id, child.name, userId, workspaceId);
+        await this.copyNode(child, copy.id, child.name, ownerId, authorId, workspaceId);
       }
       return copy;
     }
@@ -108,7 +114,7 @@ export class CopyEntryUseCase {
             copy.id,
             item.blob.id,
             item.version.version,
-            userId,
+            authorId,
             now,
           ),
         );
@@ -120,7 +126,7 @@ export class CopyEntryUseCase {
           copy.id,
           source.blobId,
           source.version,
-          userId,
+          authorId,
           now,
         ),
       );

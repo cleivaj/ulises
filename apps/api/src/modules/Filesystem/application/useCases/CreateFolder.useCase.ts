@@ -7,10 +7,10 @@ import { IFileEntryRepository } from "../../domain/repositories/IFileEntry.repos
 import { FileEntry } from "../../domain/entities/FileEntry.entity";
 import { validateEntryName } from "../../domain/utils/fileName.util";
 import {
-  EntryNotFoundError,
   NameAlreadyExistsError,
   NotAFolderError,
 } from "../../domain/errors/Filesystem.errors";
+import { FileAccessService } from "../FileAccess.service";
 import { toFileEntryResponse } from "../dtos/Filesystem.dto";
 
 export interface CreateFolderDTO {
@@ -23,17 +23,24 @@ export class CreateFolderUseCase {
   constructor(
     @inject(TOKENS.IFileEntryRepository)
     private readonly fileRepository: IFileEntryRepository,
+
+    @inject(TOKENS.FileAccessService)
+    private readonly accessService: FileAccessService,
   ) {}
 
   async execute(dto: CreateFolderDTO): Promise<FileEntryDTO> {
     const ctx = requireTenantContext();
     const name = validateEntryName(dto.name);
     const parentId = dto.parentId ?? null;
+    let ownerId = ctx.userId;
+    let accessRole: "OWNER" | "EDITOR" | "VIEWER" = "OWNER";
 
     if (parentId) {
-      const parent = await this.fileRepository.findActiveById(parentId);
-      if (!parent) throw new EntryNotFoundError("Parent folder not found");
-      if (!parent.isFolder) throw new NotAFolderError();
+      const resolver = await this.accessService.resolver();
+      const parentAccess = await resolver.requireActive(parentId, "EDITOR");
+      if (!parentAccess.entry.isFolder) throw new NotAFolderError();
+      ownerId = parentAccess.root.ownerId;
+      accessRole = parentAccess.role;
     }
 
     const conflict = await this.fileRepository.findActiveSiblingByName(parentId, name);
@@ -51,11 +58,11 @@ export class CreateFolderUseCase {
       null,
       1,
       null,
-      ctx.userId,
+      ownerId,
       now,
       now,
     );
     await this.fileRepository.create(entry);
-    return toFileEntryResponse(entry);
+    return toFileEntryResponse(entry, { accessRole });
   }
 }

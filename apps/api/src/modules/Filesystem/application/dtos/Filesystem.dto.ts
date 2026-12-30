@@ -1,6 +1,7 @@
 import type {
   BreadcrumbDTO,
   DownloadUrlDTO,
+  FileAccessRole,
   FileEntryDTO,
   FileVersionDTO,
   PresignUploadResponseDTO,
@@ -19,7 +20,10 @@ import { UploadSession } from "../../domain/entities/UploadSession.entity";
 import { ShareLink } from "../../domain/entities/ShareLink.entity";
 import { ShareAccessLog } from "../../domain/entities/ShareAccessLog.entity";
 
-export function toFileEntryResponse(entry: FileEntry): FileEntryDTO {
+export function toFileEntryResponse(
+  entry: FileEntry,
+  extras: { accessRole?: FileAccessRole; sharedWithCount?: number } = {},
+): FileEntryDTO {
   return {
     id: entry.id,
     parentId: entry.parentId,
@@ -31,6 +35,10 @@ export function toFileEntryResponse(entry: FileEntry): FileEntryDTO {
     deletedAt: entry.deletedAt ? entry.deletedAt.toISOString() : null,
     createdAt: entry.createdAt.toISOString(),
     updatedAt: entry.updatedAt.toISOString(),
+    ...(extras.accessRole ? { accessRole: extras.accessRole } : {}),
+    ...(extras.sharedWithCount && extras.sharedWithCount > 0
+      ? { sharedWithCount: extras.sharedWithCount }
+      : {}),
   };
 }
 
@@ -115,7 +123,7 @@ export function toSearchResultsResponse(
   offset: number,
 ): SearchResultsDTO {
   return {
-    items: items.map(toFileEntryResponse),
+    items: items.map((entry) => toFileEntryResponse(entry)),
     total,
     limit,
     offset,

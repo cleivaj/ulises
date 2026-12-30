@@ -1,6 +1,6 @@
 {
   "name": "@ulises/desktop",
-  "version": "0.8.4",
+  "version": "0.9.0",
   "private": true,
   "description": "Ulises desktop — Tauri 2 wrapper around apps/web static export",
   "scripts": {
