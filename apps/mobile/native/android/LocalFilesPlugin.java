@@ -1568,6 +1568,197 @@ public class LocalFilesPlugin extends Plugin {
         });
     }
 
+    private static String safeUpdateVersion(String version) {
+        return version == null ? "update" : version.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    private void emitApkUpdateProgress(String phase, long downloaded, long total) {
+        JSObject data = new JSObject();
+        data.put("phase", phase);
+        data.put("downloaded", downloaded);
+        data.put("total", total);
+        getBridge().executeOnMainThread(() -> notifyListeners("apkUpdateProgress", data));
+    }
+
+    /**
+     * Descarrega o APK da atualização para a cache interna da app, com eventos
+     * de progresso (`apkUpdateProgress`). O ficheiro fica pronto para ser
+     * instalado por `installDownloadedApk` via FileProvider.
+     */
+    @PluginMethod
+    public void downloadApkUpdate(PluginCall call) {
+        String urlString = call.getString("url");
+        String version = call.getString("version");
+        if (urlString == null || !urlString.startsWith("https://") || version == null || version.isEmpty()) {
+            call.reject("url (https) and version are required");
+            return;
+        }
+        runAsync(() -> {
+            HttpURLConnection conn = null;
+            File part = null;
+            try {
+                File dir = new File(getContext().getCacheDir(), "updates");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw new IOException("Could not create updates directory");
+                }
+                String safeVersion = safeUpdateVersion(version);
+                File target = new File(dir, "Ulises-" + safeVersion + ".apk");
+                part = new File(dir, "Ulises-" + safeVersion + ".apk.part");
+
+                URL url = new URL(urlString);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(30_000);
+                conn.setReadTimeout(180_000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", "Ulises-Android-Updater");
+                conn.setRequestProperty("Accept", "application/vnd.android.package-archive");
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    throw new IOException("Download failed (HTTP " + status + ")");
+                }
+                long total = conn.getContentLengthLong();
+                emitApkUpdateProgress("downloading", 0, total);
+
+                long downloaded = 0;
+                long lastEmit = 0;
+                byte[] buffer = new byte[BUFFER_SIZE];
+                try (
+                    InputStream in = conn.getInputStream();
+                    OutputStream out = new FileOutputStream(part)
+                ) {
+                    int read;
+                    while ((read = in.read(buffer)) >= 0) {
+                        out.write(buffer, 0, read);
+                        downloaded += read;
+                        long now = System.currentTimeMillis();
+                        if (now - lastEmit >= 150) {
+                            emitApkUpdateProgress("downloading", downloaded, total);
+                            lastEmit = now;
+                        }
+                    }
+                    out.flush();
+                }
+                if (downloaded < 100_000) {
+                    throw new IOException("Downloaded APK is too small");
+                }
+                if (total > 0 && downloaded != total) {
+                    throw new IOException("Download incomplete (" + downloaded + "/" + total + ")");
+                }
+                byte[] head = new byte[4];
+                try (InputStream in = new FileInputStream(part)) {
+                    int read = in.read(head);
+                    if (read < 2 || head[0] != 'P' || head[1] != 'K') {
+                        throw new IOException("Downloaded file is not a valid APK");
+                    }
+                }
+                if (target.exists() && !target.delete()) {
+                    throw new IOException("Could not replace previous update file");
+                }
+                if (!part.renameTo(target)) {
+                    throw new IOException("Could not finalize update file");
+                }
+                part = null;
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    for (File file : files) {
+                        if (!file.equals(target) && file.getName().endsWith(".apk")) {
+                            file.delete();
+                        }
+                    }
+                }
+                emitApkUpdateProgress("done", downloaded, total);
+                JSObject result = new JSObject();
+                result.put("path", target.getAbsolutePath());
+                result.put("bytes", downloaded);
+                call.resolve(result);
+            } catch (Exception e) {
+                if (part != null && part.exists()) part.delete();
+                call.reject("Update download failed: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    /**
+     * Abre o instalador do Android para o APK já descarregado. Se o utilizador
+     * ainda não permitiu "instalar apps desconhecidas" para o Ulises, abre as
+     * definições respetivas e devolve needsPermission=true.
+     */
+    @PluginMethod
+    public void installDownloadedApk(PluginCall call) {
+        String version = call.getString("version");
+        if (version == null || version.isEmpty()) {
+            call.reject("version is required");
+            return;
+        }
+        Context context = getContext();
+        File file = new File(
+            new File(context.getCacheDir(), "updates"),
+            "Ulises-" + safeUpdateVersion(version) + ".apk"
+        );
+        if (!file.isFile()) {
+            call.reject("Update file not found. Download it again.");
+            return;
+        }
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.getPackageManager().canRequestPackageInstalls()
+        ) {
+            Boolean openSettingsArg = call.getBoolean("openSettings", true);
+            boolean openSettings = openSettingsArg == null || openSettingsArg;
+            if (!openSettings) {
+                JSObject result = new JSObject();
+                result.put("started", false);
+                result.put("needsPermission", true);
+                call.resolve(result);
+                return;
+            }
+            getBridge().executeOnMainThread(() -> {
+                try {
+                    Intent settings = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + context.getPackageName())
+                    );
+                    settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(settings);
+                    JSObject result = new JSObject();
+                    result.put("started", false);
+                    result.put("needsPermission", true);
+                    call.resolve(result);
+                } catch (Exception e) {
+                    call.reject("Could not open install permission settings: " + e.getMessage());
+                }
+            });
+            return;
+        }
+        getBridge().executeOnMainThread(() -> {
+            try {
+                Uri apkUri = FileProvider.getUriForFile(
+                    context,
+                    context.getPackageName() + ".fileprovider",
+                    file
+                );
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                intent.setClipData(
+                    ClipData.newUri(context.getContentResolver(), file.getName(), apkUri)
+                );
+                intent.addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK
+                );
+                context.startActivity(intent);
+                JSObject result = new JSObject();
+                result.put("started", true);
+                result.put("needsPermission", false);
+                call.resolve(result);
+            } catch (Exception e) {
+                call.reject("Could not open APK installer: " + e.getMessage());
+            }
+        });
+    }
+
     /**
      * Resolve um URI externo (ACTION_VIEW de outra app) para um caminho local
      * quando possível (file:// ou ExternalStorageProvider), para abrir a pasta

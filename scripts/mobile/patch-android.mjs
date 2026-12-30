@@ -171,6 +171,14 @@ if (existsSync(manifestPath)) {
 </manifest>`,
     );
   }
+  if (!manifest.includes("REQUEST_INSTALL_PACKAGES")) {
+    manifest = manifest.replace(
+      "</manifest>",
+      `    <!-- ULISES_APK_INSTALL -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+</manifest>`,
+    );
+  }
   if (!manifest.includes("ULISES_FILE_MANAGER_INTENTS")) {
     const filters = `            <!-- ULISES_FILE_MANAGER_INTENTS -->
             <intent-filter>

@@ -102,6 +102,24 @@ interface NativeLocalFilesPlugin {
     downloadJobs: unknown[];
   }>;
   syncBackgroundSession(): Promise<{ token: string; refreshToken: string }>;
+  downloadApkUpdate(options: {
+    url: string;
+    version: string;
+  }): Promise<{ path: string; bytes: number }>;
+  installDownloadedApk(options: {
+    version: string;
+    openSettings?: boolean;
+  }): Promise<{ started: boolean; needsPermission: boolean }>;
+  addListener(
+    eventName: "apkUpdateProgress",
+    listenerFunc: (event: ApkUpdateProgress) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+}
+
+export interface ApkUpdateProgress {
+  phase: string;
+  downloaded: number;
+  total: number;
 }
 
 const NativeLocalFiles = registerPlugin<NativeLocalFilesPlugin>("LocalFiles");
@@ -411,6 +429,59 @@ export const localFiles = {
     return {
       token: String(result.token ?? ""),
       refreshToken: String(result.refreshToken ?? ""),
+    };
+  },
+
+  async downloadApkUpdate(
+    url: string,
+    version: string,
+  ): Promise<{ path: string; bytes: number }> {
+    if (nativePlatform() !== "android") {
+      throw new Error("APK updates are only available on Android");
+    }
+    const result = await NativeLocalFiles.downloadApkUpdate({ url, version });
+    return {
+      path: String(result.path ?? ""),
+      bytes: Number(result.bytes ?? 0),
+    };
+  },
+
+  async installDownloadedApk(
+    version: string,
+    openSettings = true,
+  ): Promise<{
+    started: boolean;
+    needsPermission: boolean;
+  }> {
+    if (nativePlatform() !== "android") {
+      throw new Error("APK installs are only available on Android");
+    }
+    const result = await NativeLocalFiles.installDownloadedApk({
+      version,
+      openSettings,
+    });
+    return {
+      started: Boolean(result.started),
+      needsPermission: Boolean(result.needsPermission),
+    };
+  },
+
+  async addApkUpdateProgressListener(
+    listener: (progress: ApkUpdateProgress) => void,
+  ): Promise<() => void> {
+    if (nativePlatform() !== "android") return () => undefined;
+    const handle = await NativeLocalFiles.addListener(
+      "apkUpdateProgress",
+      (event) => {
+        listener({
+          phase: String(event?.phase ?? ""),
+          downloaded: Number(event?.downloaded ?? 0),
+          total: Number(event?.total ?? 0),
+        });
+      },
+    );
+    return () => {
+      void handle.remove();
     };
   },
 

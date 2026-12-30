@@ -244,9 +244,11 @@ do R2 só está efetivo para `https://ulises.cleiva.dev`. Preview de texto usa
 
 O desktop consulta `GET /api/v1/desktop/latest` e instala o AppImage
 diretamente na app (download via `GET /api/v1/desktop/appimage`, substituição
-atómica do `$APPIMAGE` e restart), sem browser nem login GitHub. A fila offline
-do Android é entregue ao WorkManager nativo quando a app vai para segundo
-plano.
+atómica do `$APPIMAGE` e restart), sem browser nem login GitHub. No Android o
+banner de update descarrega o APK dentro da app e abre o instalador do sistema
+(pedindo permissão de “instalar apps desconhecidas” se necessário). A fila
+offline do Android é entregue ao WorkManager nativo quando a app vai para
+segundo plano.
 
 ## Troubleshooting
 

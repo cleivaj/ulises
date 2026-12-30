@@ -269,6 +269,16 @@ passam pela API (`PUT /api/v1/files/upload/:uploadId/content` ou
 e o separador Local continuam a usar PUT direto (HttpURLConnection não tem
 CORS). O preview de texto usa `GET /api/v1/files/:id/content`.
 
+## Auto-update in-app (Android)
+
+O banner de atualização já não abre o browser: `downloadApkUpdate` descarrega
+o APK da API para a cache interna com progresso (`apkUpdateProgress`), e
+`installDownloadedApk` abre o instalador do Android via FileProvider
+(`REQUEST_INSTALL_PACKAGES`). Se o utilizador ainda não permitiu “instalar
+apps desconhecidas” para o Ulises, a app abre as definições respetivas e, ao
+voltar, retoma automaticamente a instalação. O APK fica em cache e é limpo
+quando há um download novo.
+
 ## Próximos passos (planeado)
 
 - Backup automático de pastas (ficou pendente por opção).
