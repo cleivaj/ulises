@@ -30,12 +30,12 @@ Estado: **v0.8.0**.
 
 A app desktop verifica `GET /api/v1/desktop/latest` ao arrancar, ao ganhar foco
 e a cada 30 min (`DesktopUpdatePrompt`). Se houver versão mais recente, mostra
-um banner com **Download AppImage** que abre
-`https://<domínio>/api/v1/desktop/appimage` no browser do sistema — o Express
-faz proxy/cache da release `desktop-latest` do GitHub, sem login GitHub. O
-`app_version` vem do comando Rust `app_version` (`CARGO_PKG_VERSION`). Depois de
-descarregar, substituir o AppImage em `~/Applications` (ou deixar o
-AppImageLauncher tratar).
+um banner com progresso e **Install update**: o comando Rust
+`install_desktop_update` descarrega o AppImage via Express
+(`/api/v1/desktop/appimage`), valida que é um ELF/AppImage, substitui
+atomicamente o ficheiro apontado por `$APPIMAGE` (mantendo o caminho/launcher)
+e reinicia a app (`restart_desktop_app`) — sem browser nem GitHub login. O
+`app_version` vem do comando Rust `app_version` (`CARGO_PKG_VERSION`).
 
 ## Compilar localmente (Linux)
 

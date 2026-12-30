@@ -4,11 +4,11 @@ use base64::Engine as _;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::Manager;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{Emitter, Manager};
 use url::Url;
 
 #[derive(Serialize, Clone)]
@@ -416,6 +416,184 @@ fn render_pdf_jpeg(pdf: &Path, page: u32, width: u32) -> Result<Vec<u8>, String>
 #[tauri::command]
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+fn resolve_appimage_path() -> Option<PathBuf> {
+    for key in ["APPIMAGE", "ARGV0"] {
+        if let Ok(value) = std::env::var(key) {
+            if value.is_empty() {
+                continue;
+            }
+            let path = PathBuf::from(value);
+            if key == "ARGV0" && !path.to_string_lossy().ends_with(".AppImage") {
+                continue;
+            }
+            if path.is_file() {
+                return Some(fs::canonicalize(&path).unwrap_or(path));
+            }
+        }
+    }
+    None
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInstallResult {
+    path: String,
+    bytes: u64,
+}
+
+fn emit_update_progress(app: &tauri::AppHandle, phase: &str, downloaded: u64, total: Option<u64>) {
+    let _ = app.emit(
+        "desktop-update-progress",
+        serde_json::json!({
+            "phase": phase,
+            "downloaded": downloaded,
+            "total": total,
+        }),
+    );
+}
+
+fn install_appimage_blocking(
+    app: &tauri::AppHandle,
+    url: &str,
+) -> Result<UpdateInstallResult, String> {
+    if !url.starts_with("https://") {
+        return Err("Update URL must use HTTPS".to_string());
+    }
+    let target = resolve_appimage_path().ok_or_else(|| {
+        "Auto-install is only available when running from an AppImage".to_string()
+    })?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| "Invalid AppImage path".to_string())?
+        .to_path_buf();
+    let file_name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Invalid AppImage filename".to_string())?
+        .to_string();
+    let pid = std::process::id();
+    let temp_path = parent.join(format!(".{file_name}.update-{pid}.tmp"));
+    let backup_path = parent.join(format!(".{file_name}.backup-{pid}"));
+
+    let result = (|| -> Result<UpdateInstallResult, String> {
+        let client = reqwest::blocking::Client::builder()
+            .user_agent(format!("Ulises-Desktop-Updater/{}", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(600))
+            .redirect(reqwest::redirect::Policy::limited(10))
+            .build()
+            .map_err(|e| format!("Could not create HTTP client: {e}"))?;
+        let mut response = client
+            .get(url)
+            .send()
+            .map_err(|e| format!("Could not download update: {e}"))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "Update download failed (HTTP {})",
+                response.status()
+            ));
+        }
+        let total = response.content_length();
+        emit_update_progress(app, "downloading", 0, total);
+
+        let mut output =
+            File::create(&temp_path).map_err(|e| format!("Could not create update file: {e}"))?;
+        let mut downloaded: u64 = 0;
+        let mut buffer = [0u8; 64 * 1024];
+        let mut last_emit = Instant::now();
+        loop {
+            let read = response
+                .read(&mut buffer)
+                .map_err(|e| format!("Could not read update download: {e}"))?;
+            if read == 0 {
+                break;
+            }
+            output
+                .write_all(&buffer[..read])
+                .map_err(|e| format!("Could not write update file: {e}"))?;
+            downloaded += read as u64;
+            if last_emit.elapsed() >= Duration::from_millis(150) {
+                emit_update_progress(app, "downloading", downloaded, total);
+                last_emit = Instant::now();
+            }
+        }
+        output
+            .flush()
+            .map_err(|e| format!("Could not flush update file: {e}"))?;
+        output
+            .sync_all()
+            .map_err(|e| format!("Could not sync update file: {e}"))?;
+        drop(output);
+
+        if downloaded < 1_000_000 {
+            return Err("Downloaded update file is too small".to_string());
+        }
+        let mut header = [0u8; 4];
+        File::open(&temp_path)
+            .and_then(|mut file| file.read_exact(&mut header))
+            .map_err(|e| format!("Could not verify update file: {e}"))?;
+        if &header != b"\x7fELF" {
+            return Err("Downloaded file is not a valid AppImage".to_string());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&temp_path, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("Could not make update executable: {e}"))?;
+        }
+
+        emit_update_progress(app, "installing", downloaded, total);
+        let _ = fs::remove_file(&backup_path);
+        fs::rename(&target, &backup_path)
+            .map_err(|e| format!("Could not prepare AppImage replacement: {e}"))?;
+        if let Err(error) = fs::rename(&temp_path, &target) {
+            let _ = fs::rename(&backup_path, &target);
+            return Err(format!("Could not install AppImage update: {error}"));
+        }
+        let _ = fs::remove_file(&backup_path);
+        emit_update_progress(app, "done", downloaded, total);
+        Ok(UpdateInstallResult {
+            path: target.to_string_lossy().to_string(),
+            bytes: downloaded,
+        })
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+#[tauri::command]
+async fn install_desktop_update(
+    app: tauri::AppHandle,
+    url: String,
+) -> Result<UpdateInstallResult, String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || install_appimage_blocking(&handle, &url))
+        .await
+        .map_err(|e| format!("Update task failed: {e}"))?
+}
+
+#[tauri::command]
+fn restart_desktop_app(app: tauri::AppHandle) -> Result<(), String> {
+    let target = resolve_appimage_path()
+        .ok_or_else(|| "Not running from an AppImage".to_string())?;
+    Command::new(&target)
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .env_remove("ARGV0")
+        .env_remove("OWD")
+        .env_remove("LD_LIBRARY_PATH")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Could not restart app: {e}"))?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1009,6 +1187,8 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             app_version,
+            install_desktop_update,
+            restart_desktop_app,
             open_external_url,
             save_blob_to_downloads,
             local_get_all_files_access,
