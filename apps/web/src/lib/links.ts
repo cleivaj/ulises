@@ -11,6 +11,14 @@ export const ANDROID_APK_URL =
   process.env.NEXT_PUBLIC_ANDROID_APK_URL ||
   (FRONT_URL ? `${FRONT_URL}/api/v1/mobile/apk` : "/api/v1/mobile/apk");
 
+/**
+ * Link estável para o AppImage Linux mais recente: servido pelo Express
+ * (`GET /api/v1/desktop/appimage`), proxy da release `desktop-latest`.
+ */
+export const DESKTOP_APPIMAGE_URL =
+  process.env.NEXT_PUBLIC_DESKTOP_APPIMAGE_URL ||
+  (FRONT_URL ? `${FRONT_URL}/api/v1/desktop/appimage` : "/api/v1/desktop/appimage");
+
 export const ANDROID_RELEASES_URL = "https://github.com/cleivaj/ulises/releases";
 
 /**

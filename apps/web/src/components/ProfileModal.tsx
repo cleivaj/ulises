@@ -4,10 +4,13 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
   KeyRound,
   Loader2,
+  Monitor,
   Moon,
   Palette,
+  Smartphone,
   Sun,
   User,
 } from "lucide-react";
@@ -19,6 +22,8 @@ import {
   THEME_EVENT,
   type ThemeMode,
 } from "@/lib/theme";
+import { ANDROID_APK_URL, DESKTOP_APPIMAGE_URL } from "@/lib/links";
+import { isNativePlatform, openExternalUrl } from "@/lib/platform";
 import { btnPrimary, btnSecondary, inputClass, labelClass } from "@/lib/styles";
 import { Modal } from "./Modal";
 
@@ -127,6 +132,8 @@ export function ProfileModal({
     setTheme(mode);
     setThemeState(mode);
   };
+
+  const canDownloadApps = typeof window !== "undefined" && !isNativePlatform();
 
   return (
     <Modal open={open} title="Profile & settings" onClose={onClose} maxWidth="max-w-lg">
@@ -298,6 +305,63 @@ export function ProfileModal({
             </button>
           </div>
         </section>
+
+        {/* Apps & downloads */}
+        {canDownloadApps && (
+          <section className="border-t border-slate-100 pt-5">
+            <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-800">
+              <Download className="h-4 w-4 text-indigo-500" /> Apps &amp; downloads
+            </div>
+            <p className="mb-3 text-xs leading-relaxed text-slate-500">
+              Install Ulises on your other devices. The Linux AppImage and Android APK
+              are downloaded directly from your server.
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <a
+                href={DESKTOP_APPIMAGE_URL}
+                rel="noopener"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openExternalUrl(DESKTOP_APPIMAGE_URL);
+                }}
+                className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-left shadow-sm transition hover:border-indigo-200 hover:bg-slate-50"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                  <Monitor className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-slate-800">
+                    Download AppImage
+                  </span>
+                  <span className="block text-[11px] text-slate-400">
+                    Linux · x86_64
+                  </span>
+                </span>
+              </a>
+              <a
+                href={ANDROID_APK_URL}
+                rel="noopener"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openExternalUrl(ANDROID_APK_URL);
+                }}
+                className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-left shadow-sm transition hover:border-indigo-200 hover:bg-slate-50"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                  <Smartphone className="h-4 w-4" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-slate-800">
+                    Download Android APK
+                  </span>
+                  <span className="block text-[11px] text-slate-400">
+                    Android · APK
+                  </span>
+                </span>
+              </a>
+            </div>
+          </section>
+        )}
 
         <div className="flex justify-end border-t border-slate-100 pt-4">
           <button type="button" onClick={onClose} className={btnSecondary}>
